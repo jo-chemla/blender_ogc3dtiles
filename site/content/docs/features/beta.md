@@ -5,9 +5,9 @@ description: "The phases timeline and other experiments"
 
 ## Globe navigation
 
-A section of the sidebar's *Scene Origin* panel, *Globe Navigation (beta)*, that is never folded, for moving around a whole planet without the view
+A folded section of the sidebar's *Scene* panel, *Globe Navigation (beta)*, for moving around a whole planet without the view
 running out of precision or of clipping range. Press **Globe Navigation**; a thin blue frame around the 3D
-view shows it is on, and the same button stops it.
+view shows it is on, and the same button stops it. Its tooltip lists the gestures below.
 
 ![Globe navigation over Tokyo on Google Photorealistic 3D Tiles: the thin blue frame around the 3D view and the label at the bottom show it is on](/img/globe_nav_frame.jpg)
 
@@ -38,7 +38,7 @@ Everything else stays Blender's own navigation.
   the Globe do not turn with it. The Globe always keeps one scale for its three axes: if yours shows three
   different ones in the Item tab (a scene from a version before this fix, where the planet ended up
   squashed), the next move or **Reset Globe** puts it right.
-- A place search, or a new scene origin typed in the Scene Origin panel, puts the Globe back in place
+- A place search, or a new scene origin typed in the Scene panel, puts the Globe back in place
   at 1:1 with the view on the new origin. **Reset Globe** does the same for the current origin. It is the
   button to use when the vertical leans or the planet has gone out of sight: it works from any view.
 - The panel shows the angle between the vertical and +Z. From half a degree it turns red, in the first
@@ -60,7 +60,7 @@ fade into the terrain.
 
 1. Add the dataset and the background to the list: a *WGS84 globe*, a *Quantized-mesh terrain*, Cesium
    World Terrain, Google Photorealistic 3D Tiles or Bing.
-2. Select the background. Under *Color correction*, tick **Terrain blending (beta)**. The box only
+2. Select the background. In 3D Tiles, tick **Terrain Blending (beta)**. The fold only
    shows on an entry of type *WGS84 globe* or *Quantized-mesh terrain*, and on any tileset whose root
    volume is more than 1000 km in radius once it streams (Google, Bing, Cesium World Terrain). A Cesium
    ion entry shows it before the first Start too, since it may be a terrain. A tileset of tilesets is never
@@ -84,7 +84,7 @@ The distances are one setting for the scene, and they are live.
 
 ![A point cloud of the Geghard monastery over Cesium World Terrain. With Keep terrain below off, third row, the ground between the points is cut away](/img/terrain_blend_geghard.jpg)
 
-- **What stays of each.** *Color tiles by > Tileset* (Nodes: Metadata) gives every tileset one color: it
+- **What stays of each.** *Color tiles by > Tileset* (3D Tiles > Metadata) gives every tileset one color: it
   shows at once where the dataset ends and the terrain starts.
 - **Why not lower the terrain, or cut it with a clipping polygon?** Both were tried. A terrain is not a
   constant height away from a dataset: over the Giza plateau, Cesium World Terrain is between 38 m under
@@ -143,5 +143,5 @@ Off by default, under *Preferences > Add-ons > OGC 3D Tiles > Beta features*:
   metres toward the viewer to *Behind* metres away; an outline that wraps around a corner
   needs a stroke per face. *Build class grid* then treats both like any other volume.
   Checked with generated strokes, not yet with hand-drawn ones.
-- **Material controls.** The sliders of the shared shader nodes, in the Nodes: Material panel. See
+- **Material controls.** The sliders of the shared shader nodes, in 3D Tiles > Shading. See
   [Nodes: Material Shader](/features/nodes-material).

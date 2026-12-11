@@ -37,6 +37,7 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ..tokens import redact as _redact
 from . import asset_fixes
 
 _YUP_TO_ZUP = np.array([[1, 0, 0, 0],
@@ -399,7 +400,7 @@ class _GlbPreparer:
             # transposed above into row-major with translation in column 3
             return ReadyTile(key, path, list(png_files.values()), T, n_prims, rtc, up_axis)
         except Exception as exc:  # never let an exception cross into C++
-            print("[3DTiles/native] prepare failed for %s: %r" % (url, exc))
+            print(f"[3DTiles/native] prepare failed for {_redact(url)}: {exc!r}")
             return None
 
     def _direct_mesh(self, cs, model, url, key, T, up_axis):
@@ -416,7 +417,7 @@ class _GlbPreparer:
                                                        topology=not globe, textures=False)
         except Exception as exc:          # noqa: BLE001
             payload = None
-            print("[3DTiles/native] direct mesh failed for %s, using GLB: %r" % (url, exc))
+            print(f"[3DTiles/native] direct mesh failed for {_redact(url)}, using GLB: {exc!r}")
         if payload is None:
             return None
         wait_for_main()
@@ -493,13 +494,13 @@ class _GlbPreparer:
         except Exception as exc:              # noqa: BLE001
             if not self._owner._dataset_warned:
                 self._owner._dataset_warned = True
-                print("[3DTiles/native] dataset of %s: %r" % (load_result.key, exc))
+                print(f"[3DTiles/native] dataset of {_redact(load_result.key)}: {exc!r}")
         try:                                  # adaptive point size: its box, and its ADD-refined parent
             self._note_links(tile, load_result.key)
         except Exception as exc:              # noqa: BLE001
             if not self._owner._links_warned:
                 self._owner._links_warned = True
-                print("[3DTiles/native] parent of %s: %r" % (load_result.key, exc))
+                print(f"[3DTiles/native] parent of {_redact(load_result.key)}: {exc!r}")
         try:                                  # where the tile sits in the hierarchy
             level, up = 0, tile.parent
             while up is not None and level < 64:
@@ -507,14 +508,15 @@ class _GlbPreparer:
             from .feature_meta import tile_values
             self._owner.tile_info[load_result.key] = tile_values(level, tile.geometric_error)
         except Exception as exc:              # noqa: BLE001
-            print("[3DTiles/native] tile level of %s: %r" % (load_result.key, exc))
+            print(f"[3DTiles/native] tile level of {_redact(load_result.key)}: {exc!r}")
         cb = self._owner.on_main_thread_ready
         if cb is not None:
             try:
                 if cb(load_result):
                     return load_result
             except Exception as exc:          # noqa: BLE001
-                print("[3DTiles/native] main-thread build failed for %s: %r" % (load_result.key, exc))
+                print(f"[3DTiles/native] main-thread build failed for {_redact(load_result.key)}: "
+                      f"{exc!r}")
         with self._owner._lock:
             self._owner._ready.append(load_result)
         return load_result
@@ -1237,7 +1239,8 @@ class CesiumNativeBackend:
             opts.request_headers = list(options["request_headers"].items())
 
         def _on_error(details):
-            self.last_error = "%s: %s" % (details.status_code, details.message)
+            # its message names the URL, ion's with its access_token, Google's with its key
+            self.last_error = _redact(f"{details.status_code}: {details.message}")
             print("[3DTiles/native] load error " + self.last_error)
             ts = self._tileset
             if ts is None or ts.root_tile is None:
@@ -1553,6 +1556,30 @@ class CesiumNativeBackend:
             return float(np.sqrt((h * h).sum()))
         except Exception:
             return None
+
+    def root_volume(self):
+        """The root bounding volume for the GeoScene fit (``georef.footprint``): {"box": (centre,
+        half axes as columns)} in ECEF, {"sphere": ...} when it has no box, {"global": True}
+        for the bare globe. None while tileset.json is not in."""
+        if self._tileset is None or self._tileset.root_tile is None:
+            return None
+        if self._globe:
+            return {"global": True}
+        root = self._tileset.root_tile
+        if root.child_count == 1 and root.geometric_error == float("inf"):
+            root = root.children[0]
+        bv = root.bounding_volume
+        try:
+            obb = bv.as_oriented_bounding_box()
+            # the binding hands glm's column-major half axes over as numpy rows
+            centre = np.asarray(obb.center, np.float64)
+            return {"box": (centre, np.asarray(obb.half_axes, np.float64).T)}
+        except Exception:
+            pass
+        c, r = self.root_center_ecef(), self.root_radius_m()
+        if c is None or r is None:
+            return None
+        return {"sphere": (np.asarray(c, np.float64), float(r))}
 
     def place_voxels(self, tile, payload):
         """Fit a voxel tile into its bounding volume, in ECEF."""

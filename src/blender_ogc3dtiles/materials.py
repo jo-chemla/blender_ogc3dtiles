@@ -1686,7 +1686,7 @@ OGC3D_RelightSliders = _relight_sliders()
 
 
 def draw_panel(layout, props):
-    """Body of the collapsible "Materials" sub-panel."""
+    """3D Tiles > Shading (Metadata is the fold after it)."""
     from . import node_rows
     look = current_look(props)
     relit = node_rows.draw(layout, props, "auto_relight", "Shared shader nodes", "RELIGHT")
@@ -1759,11 +1759,11 @@ def draw_reload_for_metadata(layout, props) -> bool:
 
 
 def draw_metadata_panel(layout, props):
-    """Body of the collapsible "Metadata" sub-panel."""
+    """3D Tiles > Metadata, the fold after Shading."""
     _draw_metadata_columns(layout, props)
     if not has_voxels():                                # a section of its own, and only with a voxel tileset
         return
-    head, body = layout.panel("ogc3d_meta_voxels", default_closed=False)
+    head, body = layout.panel("ogc3d_meta_voxels", default_closed=True)
     head.label(text="Voxels")
     if body is None:
         return

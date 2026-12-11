@@ -52,6 +52,7 @@ from ..tileset.backend import PythonBackend, make_backend, probe_cesium
 from ..tileset import budget
 from ..tileset.budget import cap_factor
 from ..tileset.native_backend import GLOBE_URL
+from .. import origin_change, tokens
 from ..tileset.origin import origin_lla, set_origin
 from ..tileset.traversal import (
     Tile,
@@ -187,7 +188,6 @@ def _enabled_items(props):
         it = empty if empty is not None else props.tilesets.add()
         it.name = _short_label(props.tileset_url)
         it.url = props.tileset_url.strip()
-        it.ion_token = props.cesium_ion_token
         it.max_sse = props.max_screen_space_error
         it.enabled = True
         idx = next(i for i, x in enumerate(props.tilesets) if x == it)
@@ -251,7 +251,6 @@ class OGC3D_OT_TilesetAdd(Operator):
             url = ""                    # already in the list: new, empty entry
         it = props.tilesets.add()
         it.url = url
-        it.ion_token = props.cesium_ion_token
         it.max_sse = props.max_screen_space_error
         it.name = _short_label(it.url) if it.url else f"tileset {len(props.tilesets)}"
         props.active_tileset = len(props.tilesets) - 1
@@ -290,7 +289,8 @@ def item_url(item, post: bool = False) -> str:
         return u or (f"aggregate:{value}" if value else "")   # not sent yet: Start sends it
     if kind == "ION":
         return f"ion://{item.ion_asset_id}" if item.ion_asset_id > 0 else ""
-    return resolve_url(item.url)
+    # a Google URL without its own key gets the preferences' one here, never in the entry's URL
+    return tokens.with_google_key(resolve_url(item.url))
 
 
 def stream_url(item, post: bool = False) -> str:
@@ -330,12 +330,13 @@ def _is_ion_url(url: str) -> bool:
 
 
 def item_token(item, props) -> str:
-    """The ion token, for ion entries only (older files kept ion ids in the
-    URL field): never sent as a header to other servers."""
+    """The ion token, for ion entries only (older files kept ion ids in the URL field): never sent
+    as a header to other servers. The entry's Token Override, else the preferences', else the one
+    an older version kept in the scene (tokens.ion_token)."""
     url = item_url(item)
     if not _is_ion_url(url):
         return ""
-    return item.ion_token.strip() or props.cesium_ion_token.strip()
+    return tokens.ion_token(item.ion_token, props.cesium_ion_token)
 
 
 def overlays_live_toggle(scene, item) -> None:
@@ -411,7 +412,8 @@ def _overlay_specs(item, only=None) -> list:
             from .. import scatter, water
             scatter.reset()                         # its scatter and water settings are keyed by this id
             water.reset()
-        specs.append({"uid": ov.uid, "kind": ov.kind, "url": ov.url, "key": ov.key,
+        specs.append({"uid": ov.uid, "kind": ov.kind, "url": ov.url,
+                      "key": tokens.overlay_key(ov.kind, ov.key),
                       "layer": ov.layer, "style": ov.style, "matrix_set": ov.matrix_set,
                       "image_format": ov.image_format, "min_level": ov.min_level,
                       "max_level": ov.max_level,
@@ -1092,10 +1094,28 @@ class OGC3D_OT_StartStream(Operator):
     bl_label = "Start Streaming"
     bl_options = {"REGISTER"}
 
+    confirmed: bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        """Ask first when this Start would write the scene's georeference over keys or objects
+        already there."""
+        from .. import scene_georef
+        scene = context.scene
+        conf = None
+        if not scene.ogc3dtiles.is_streaming:
+            conf = scene_georef.start_confirmation(scene, scene.ogc3dtiles)
+        return origin_change.ask(self, context, conf, "Start")
+
+    def draw(self, context):
+        origin_change.draw_dialog(self, self.layout)
+
     def execute(self, context):
         global _state
         scene = context.scene
         props = scene.ogc3dtiles
+        if self.confirmed:
+            from .. import scene_georef
+            scene_georef.allow_write(scene)
         if props.is_streaming:
             self.report({"WARNING"}, "Already streaming")
             return {"CANCELLED"}
@@ -1135,6 +1155,12 @@ class OGC3D_OT_StartStream(Operator):
         # behaves like Auto (centre on the tileset)
         _state["origin_set"] = props.origin_mode == "CUSTOM" or (
             props.origin_mode in ("SEARCH", "DATASET") and props.origin_valid)
+        # BlenderGIS's GeoScene keys: the origin goes to crs x / crs y, whatever the mode; an origin
+        # the choice has already set is written as the scene's reference (when it may be) and
+        # followed
+        from .. import scene_georef
+        if scene_georef.start(scene, props, decided=_state["origin_set"]):
+            _state["origin_set"] = True
 
         started = 0
         for index, item in items:
@@ -1167,7 +1193,8 @@ def _start_item(scene, props, item) -> dict:
     """Create and start the stream for one list entry; registers it in
     ``_state`` (with ``error`` set when the start failed)."""
     from ..library import placeholder_error
-    failed = placeholder_error(item.url)             # a demo URL still waiting for the user's key: no request
+    # a demo URL still waiting for the user's key (none in the preferences either): no request
+    failed = placeholder_error(tokens.with_google_key(item.url))
     try:
         url = stream_url(item, post=True)
     except Exception as e:                           # noqa: BLE001
@@ -1191,8 +1218,8 @@ def _start_item(scene, props, item) -> dict:
             item.name = st["name"]
     except Exception as e:                           # noqa: BLE001
         import traceback
-        traceback.print_exc()
-        st["error"] = str(e)
+        print(tokens.redact(traceback.format_exc()))     # a URL in it may carry a key
+        st["error"] = tokens.friendly_error(str(e))
         st["backend"] = None
         _state["start_failed"][st["key"]] = time.monotonic()
     _state["streams"][st["key"]] = st
@@ -1263,6 +1290,10 @@ def _start_stream(scene, props, st, choice, cache) -> None:
         cx, cy, cz, root_r = root_tile.sphere_ecef()
         st["frame"] = _decide_origin(props, (cx, cy, cz), root_r)
         st["frame_set"] = True
+        from .. import scene_georef
+        from ..tileset.georef import volume_of
+        scene_georef.place_root(scene, props, st,
+                                volume_of(root_tile.bounding_volume, root_tile.transform))
         if not bpy.app.background:
             fit_clip_range(root_r)
         st["download_mgr"] = TileDownloadManager(
@@ -1382,7 +1413,7 @@ def _decide_origin(props, center_ecef, radius_m=None):
         # centre, which is no origin. Keep whatever origin is set, else the
         # lat/lon/h in the panel (use Custom to pick the place of interest)
         print("[3DTiles] Global tileset: origin kept at "
-              f"{props.origin_lat:.4f}, {props.origin_lon:.4f} (set a Custom origin to move)")
+              f"{props.origin_lat:.4f}, {props.origin_lon:.4f} (Scene > Origin to move it)")
         props.origin_valid = True
         _state["origin_set"] = True
         for other in _state["streams"].values():
@@ -1394,6 +1425,7 @@ def _decide_origin(props, center_ecef, radius_m=None):
         if d_km <= props.origin_reuse_km:
             print(f"[3DTiles] Scene origin kept (tileset centre {d_km:.1f} km away)")
             _state["origin_set"] = True
+            _adopt_origin(props)
             for other in _state["streams"].values():
                 other["last_sig"] = None
             return None
@@ -1405,9 +1437,25 @@ def _decide_origin(props, center_ecef, radius_m=None):
         _set_origin_from_ecef(props, cx, cy, cz)
     props.origin_valid = True
     _state["origin_set"] = True
+    if not near_centre:
+        _adopt_origin(props)
     for other in _state["streams"].values():
         other["last_sig"] = None
     return None
+
+
+def _adopt_origin(props) -> None:
+    """The origin the add-on just chose becomes the scene's reference, when it may
+    (``scene_georef.adopt``)."""
+    from .. import scene_georef
+    lat, lon, _h = origin_lla(props)
+    try:
+        scene_georef.adopt(props.id_data, props, lat, lon)
+    # noqa: BLE001 — tiles stream on in their own frame
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print(f"[3DTiles] Scene georeference not written: {e}")
 
 
 # ── Place search (Photon) ─────────────────────────────────────────────────────
@@ -1436,8 +1484,19 @@ def place_search(context) -> str:
     return f"{len(_places)} place(s){via}" if _places else f"No place found{via}"
 
 
+_place_query = {"busy": False}      # a search running, or the field set by a pick: no search
+
+
 def _on_place_query(self, context):
-    self.place_status = place_search(context)
+    """Enter in the place field searches; not again while one runs, nor for an empty field or the
+    name a pick wrote into it."""
+    if _place_query["busy"] or not self.place_query.strip():
+        return
+    _place_query["busy"] = True
+    try:
+        self.place_status = place_search(context)
+    finally:
+        _place_query["busy"] = False
     for area in context.screen.areas if context.screen else []:
         area.tag_redraw()
 
@@ -1458,8 +1517,9 @@ def _start_stream_in_view():
         print(f"[3DTiles] restart after place pick failed: {e}")
 
 
-def _look_at_origin(context, distance: float = 1500.0):
-    """Point the 3D views at the new origin from 1.5 km (or ``distance``), 60° down."""
+def _look_at_origin(context, distance: float = 1500.0, z: float = 0.0):
+    """Point the 3D views at the new origin (at height ``z``) from 1.5 km (or ``distance``), 60°
+    down."""
     import mathutils
     from .. import globe_nav
     globe_nav.sync_origin(context.scene)
@@ -1468,15 +1528,15 @@ def _look_at_origin(context, distance: float = 1500.0):
             if area.type != "VIEW_3D":
                 continue
             r3d = area.spaces.active.region_3d
-            r3d.view_location = (0.0, 0.0, 0.0)
+            r3d.view_location = (0.0, 0.0, z)
             r3d.view_rotation = mathutils.Euler((math.radians(60), 0, 0), "XYZ").to_quaternion()
             r3d.view_distance = distance
             area.tag_redraw()
 
 
 def origin_to_dataset(context, props) -> None:
-    """Scene Origin > Dataset: the origin goes to the dataset named in props.origin_dataset. Called from the
-    field's update, so stopping and starting the stream is left to a timer."""
+    """Scene Origin > Dataset: the origin goes to the dataset named in props.origin_dataset. Called
+    from the field's update, so stopping and starting the stream is left to a timer."""
     from .. import dataset_empties
     name = props.origin_dataset.strip()
     if not name:
@@ -1490,31 +1550,44 @@ def origin_to_dataset(context, props) -> None:
                                   else f"{len(hits)} datasets match '{name}'")
             return
         name = hits[0]
-    scene_name = context.scene.name
+    scene = context.scene
+    from .. import scene_georef
+    if scene_georef.confirmation(scene, props, lla) is not None:
+        origin_change.hold_dataset(scene, lla, name)          # Move Origin Here… asks first
+        props.place_status = f"{name}: Move Origin Here… moves the origin there"
+        return
+    scene_name = scene.name
+    bpy.app.timers.register(lambda: move_to_dataset(bpy.data.scenes.get(scene_name), lla, name),
+                            first_interval=0.05)
 
-    def _apply():
-        scene = bpy.data.scenes.get(scene_name)
-        if scene is None:
-            return None
-        pr = scene.ogc3dtiles
-        was_streaming = pr.is_streaming
-        if was_streaming:
-            bpy.ops.ogc3dtiles.stop_stream()
-        set_origin(pr, *lla)
-        pr.origin_valid = True
-        pr.origin_place = name
-        pr.place_status = f"Origin at {name}: {lla[0]:.5f}, {lla[1]:.5f}, {lla[2]:.0f} m"
-        print(f"[3DTiles] Scene origin: dataset {name} lat={lla[0]:.5f} lon={lla[1]:.5f} h={lla[2]:.1f} m")
-        r = dataset_empties.radius_of.get(name)
-        _look_at_origin(bpy.context, max(60.0, 3.0 * r) if r else 1500.0)   # a 100 m site was a speck at 1.5 km
-        if was_streaming:
-            _start_stream_in_view()
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                area.tag_redraw()
+
+def move_to_dataset(scene, lla, name: str, confirmed: bool = False) -> None:
+    """The origin goes to the dataset's centre (and becomes the scene's reference when it may); a
+    running stream restarts there. Called from a timer or from Move Origin Here…"""
+    if scene is None:
         return None
-
-    bpy.app.timers.register(_apply, first_interval=0.05)
+    from .. import dataset_empties, scene_georef
+    pr = scene.ogc3dtiles
+    was_streaming = pr.is_streaming
+    if was_streaming:
+        bpy.ops.ogc3dtiles.stop_stream()
+    set_origin(pr, *lla)
+    pr.origin_valid = True
+    pr.origin_place = name
+    following = scene_georef.adopt(scene, pr, lla[0], lla[1], confirmed=confirmed)
+    pr.place_status = f"Origin at {name}: {lla[0]:.5f}, {lla[1]:.5f}, {lla[2]:.0f} m"
+    print(f"[3DTiles] Scene origin: dataset {name} lat={lla[0]:.5f} lon={lla[1]:.5f} "
+          f"h={lla[2]:.1f} m")
+    r = dataset_empties.radius_of.get(name)
+    # a 100 m site was a speck at 1.5 km
+    _look_at_origin(bpy.context, max(60.0, 3.0 * r) if r else 1500.0,
+                    z=lla[2] if following else 0.0)
+    if was_streaming:
+        _start_stream_in_view()
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            area.tag_redraw()
+    return None
 
 
 class OGC3D_OT_PlaceSearch(Operator):
@@ -1535,6 +1608,20 @@ class OGC3D_OT_PlacePick(Operator):
     bl_label = "Use Place"
 
     index: bpy.props.IntProperty(default=0)
+    confirmed: bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})
+
+    def invoke(self, context, event):
+        from .. import scene_georef
+        if not (0 <= self.index < len(_places)):
+            return {"CANCELLED"}
+        p = _places[self.index]
+        props = context.scene.ogc3dtiles
+        lla = (p["lat"], p["lon"], props.origin_height)
+        conf = scene_georef.confirmation(context.scene, props, lla)
+        return origin_change.ask(self, context, conf, "Move Origin")
+
+    def draw(self, context):
+        origin_change.draw_dialog(self, self.layout)
 
     @classmethod
     def description(cls, context, properties):
@@ -1566,7 +1653,16 @@ class OGC3D_OT_PlacePick(Operator):
         set_origin(props, p["lat"], p["lon"], props.origin_height)
         props.origin_valid = True
         props.origin_place = p["label"]
-        props.place_status = "Fetching the ground height..."
+        _places.clear()                            # the results close: the field shows the pick
+        _place_query["busy"] = True
+        try:
+            props.place_query = p["label"]
+        finally:
+            _place_query["busy"] = False
+        origin_change.clear_pending(context.scene)
+        from .. import scene_georef
+        scene_georef.adopt(context.scene, props, p["lat"], p["lon"], confirmed=self.confirmed)
+        props.place_status = "Fetching the ground height…"
         # the height lookup downloads a terrain tile (and the geoid grid the
         # first time): off the main thread, so Blender stays responsive
         box = {}
@@ -1583,13 +1679,18 @@ class OGC3D_OT_PlacePick(Operator):
                 return None
             pr = scene.ogc3dtiles
             h, msl, n, notes = box["r"]
-            set_origin(pr, p["lat"], p["lon"], h)
+            # following the scene's reference, Z is absolute height: the origin stays on the
+            # ellipsoid and the ground is at Z = h; otherwise the origin goes on the ground, as
+            # before
+            following = pr.location_choice == "GEOREF"
+            if not following:
+                set_origin(pr, p["lat"], p["lon"], h)
             pr.origin_valid = True
-            pr.place_status = (f"Ground {msl:.0f} m + geoid {n:+.0f} m = {h:.0f} m (ellipsoid)"
-                               + ("; " + "; ".join(notes) if notes else ""))
+            # quiet after a pick: the height is in the console, a problem stays shown
+            pr.place_status = "; ".join(notes) if notes else ""
             print(f"[3DTiles] Scene origin: {p['label']} lat={p['lat']:.5f} lon={p['lon']:.5f} "
                   f"h={h:.1f} m (ground {msl:.1f} + geoid {n:.1f})")
-            _look_at_origin(bpy.context)
+            _look_at_origin(bpy.context, z=h if following else 0.0)
             if pr.is_streaming:                    # started while the height was pending
                 bpy.ops.ogc3dtiles.stop_stream()
                 bpy.app.timers.register(lambda: _start_stream_in_view(), first_interval=0.3)
@@ -1613,14 +1714,35 @@ class OGC3D_OT_OriginFromCursor(Operator):
     @classmethod
     def poll(cls, context):
         props = context.scene.ogc3dtiles
+        from .. import scene_georef
+        scene = context.scene
+        if scene_georef.pins_origin(scene) and not scene_georef.own_reference(scene):
+            cls.poll_message_set("The origin follows the scene's georeference (crs x, crs y)")
+            return False
         return props.origin_valid and not is_local_origin(props)
 
     def execute(self, context):
+        from .. import scene_georef
         from ..tileset.traversal import blender_to_ecef, ecef_to_geodetic
         scene = context.scene
         props = scene.ogc3dtiles
         cur = scene.cursor.location.copy()
-        lla = ecef_to_geodetic(*blender_to_ecef(tuple(cur), *origin_lla(props)))
+        # following the reference the add-on wrote: Blender X / Y are its easting / northing from
+        # crs x / crs y and Z the height, so the cursor is read in its CRS, and the new origin is
+        # written over it (the button is the confirmation)
+        own = props.location_choice == "GEOREF" and scene_georef.own_reference(scene)
+        if own:
+            try:
+                from ..tileset import georef
+                keys = georef.read_keys(scene)
+                lat, lon = scene_georef.from_crs(scene_georef._projection(keys.srid),
+                                                 keys.x + cur.x, keys.y + cur.y)
+                lla = (lat, lon, cur.z)
+            except Exception as e:                   # noqa: BLE001
+                self.report({"ERROR"}, f"Origin at 3D Cursor: {e}")
+                return {"CANCELLED"}
+        else:
+            lla = ecef_to_geodetic(*blender_to_ecef(tuple(cur), *origin_lla(props)))
         scene_name = scene.name
 
         def _apply():
@@ -1631,16 +1753,24 @@ class OGC3D_OT_OriginFromCursor(Operator):
             was_streaming = pr.is_streaming
             if was_streaming:
                 bpy.ops.ogc3dtiles.stop_stream()
+            if own:
+                pr.use_scene_georef = False          # stop following it; adopt writes the new one
             pr.origin_mode = "CUSTOM"
             set_origin(pr, *lla)
             pr.origin_valid = True
             pr.origin_place = ""
-            sc.cursor.location = (0.0, 0.0, 0.0)
-            for window in bpy.context.window_manager.windows:      # same place on screen: the cursor is now 0
+            scene_georef.adopt(sc, pr, lla[0], lla[1], confirmed=True)
+            # same place on screen: the cursor's point is the new origin, at 0, or at its height
+            # where the frame is now the georeference's (Z the height above the ellipsoid)
+            shift = cur.copy()
+            if pr.location_choice == "GEOREF":
+                shift.z -= lla[2]
+            sc.cursor.location = cur - shift
+            for window in bpy.context.window_manager.windows:
                 for area in window.screen.areas:
                     if area.type == "VIEW_3D":
                         r3d = area.spaces.active.region_3d
-                        r3d.view_location = r3d.view_location - cur
+                        r3d.view_location = r3d.view_location - shift
                     area.tag_redraw()
             print(f"[3DTiles] Scene origin: 3D cursor lat={lla[0]:.8f} lon={lla[1]:.8f} h={lla[2]:.2f} m")
             if was_streaming:
@@ -1658,7 +1788,11 @@ class OGC3D_OT_OriginReset(Operator):
     bl_label = "Reset Origin"
 
     def execute(self, context):
+        from .. import scene_georef
         props = context.scene.ogc3dtiles
+        if props.location_choice == "GEOREF" and scene_georef.own_reference(context.scene):
+            props.use_scene_georef = False         # the reference it wrote is replaced at Start
+            scene_georef.allow_write(context.scene)
         props.origin_valid = False
         _state["origin_set"] = False
         self.report({"INFO"}, "Origin will be re-centred on the next Start")
@@ -1990,6 +2124,10 @@ def stream_tick(context) -> bool:
     _io.POINT_MODS_FOLLOW[0] = _io.points_follow_view(props)
     if _io.RENDER_NOW[0] and _io.render_visibility_pending():
         _io.flush_render_visibility()
+    from .. import scene_georef
+    if scene_georef.tick(scene, props, _state["streams"]) == "restart":
+        _restart_streams()                           # new GeoScene keys move the origin
+        return True
     globe_nav.sync_origin(scene)                     # an origin moved by a search or the fields: the Globe follows
     changed = _sync_streams(scene, props, now)
     _update_view(scene, props)
@@ -2052,6 +2190,15 @@ def stream_tick(context) -> bool:
             or now - _io.RENDER_PENDING_SINCE[0] >= RENDER_MAX_AGE_S):
         _io.flush_render_visibility()
     return changed
+
+
+def _restart_streams() -> None:
+    """Stop and Start again, the scene origin having to move (as after a place pick)."""
+    bpy.ops.ogc3dtiles.stop_stream()
+    if bpy.app.background:
+        bpy.ops.ogc3dtiles.start_stream()
+    else:
+        bpy.app.timers.register(lambda: _start_stream_in_view(), first_interval=0.3)
 
 
 CAP_PERIOD_S = 0.5
@@ -2360,7 +2507,7 @@ def _tick_python(scene, props, st, now) -> bool:
         if res.error:
             tile.state = TileState.FAILED
             st["failed_at"][key] = now
-            print(f"[3DTiles] {res.error}: {res.url}")
+            print(f"[3DTiles] {res.error}: {tokens.redact(res.url)}")
             changed = True
             continue
         if res.kind == "json":
@@ -2727,7 +2874,7 @@ def _put_tiles_back(scene, props, st) -> bool:
     holders = set()
     for key, rec in list(st["tiles"].items()):
         o = objs.get(rec.holder)
-        if o is None or _io.POOL_PROP in o or o.get("tile_url", key) != key:
+        if o is None or _io.POOL_PROP in o or o.get("tile_url", key) != tokens.redact_url(key):
             rt = rts.get(key)
             if rt is None:
                 return False
@@ -2818,6 +2965,15 @@ def _build_gathered(scene, props, st, backend, budget_ms: float) -> bool:
 
 
 # ---------------------------------------------------------- native
+def _root_error_text(error: str) -> str:
+    """The entry's line when its first request failed: which service refused and where to look
+    when it is Cesium ion's token or a Google key (tokens.service_refusal: the token is in the
+    preferences or the Token Override), else what online.load_error_text says. Never the
+    address."""
+    from .. import online
+    return tokens.service_refusal(error) or online.load_error_text(error)
+
+
 def _tick_native(scene, props, st, now) -> bool:
     backend, tiles = st["backend"], st["tiles"]
     changed = False
@@ -2847,8 +3003,8 @@ def _tick_native(scene, props, st, now) -> bool:
             if getattr(backend, "root_error", None):
                 # the tileset's first request failed (a refused key, a wrong address, a server that is down):
                 # say so on its entry and start it again after START_RETRY_S, as a start that failed
-                from .. import online
-                st["error"] = online.load_error_text(backend.root_error) + f", retrying every {START_RETRY_S:.0f} s"
+                st["error"] = (_root_error_text(backend.root_error)
+                               + f", retrying every {START_RETRY_S:.0f} s")
                 try:
                     backend.teardown()
                 except Exception as e:               # noqa: BLE001
@@ -2868,6 +3024,8 @@ def _tick_native(scene, props, st, now) -> bool:
             dataset_empties.note_tileset(st.get("name") or "", st.get("url") or "", c, backend.root_radius_m())
         except Exception:                           # noqa: BLE001
             pass
+        from .. import scene_georef
+        scene_georef.place_root(scene, props, st, backend.root_volume())
     _dataset_markers(scene, props, st)
     if props.meta_color and props.meta_source == "ELEVATION":
         from ..materials import update_elevation_frame
@@ -2906,11 +3064,9 @@ def _tick_native(scene, props, st, now) -> bool:
     batch = []
     live = st.setdefault("live", {})
     freed_now = backend.pop_freed()
-    if freed_now or st.get("unload_times"):         # for the hint under the cache setting (budget.cache_too_small)
+    if freed_now or st.get("unload_times"):         # the cache-full hint (budget.cache_too_small)
         from ..tileset.budget import note_unloads
         note_unloads(st.setdefault("unload_times", []), now, len(freed_now))
-        if not st.get("cache_hint_shown"):
-            _open_cache_on_hint(props, st, now)
     for key in freed_now:
         # a tile freed and loaded again in the same update is rebuilt (inside
         # backend.tick) before we get here: this free is for the object that
@@ -3228,186 +3384,273 @@ class _OGC3DSidebar:
         return hasattr(context.scene, "ogc3dtiles")
 
 
-class OGC3D_PT_StreamPanel(_OGC3DSidebar, Panel):
-    """Status and the buttons that act on every tileset: first in the tab, foldable."""
-    bl_label = "OGC 3D Tiles"
-    bl_idname = "OGC3D_PT_stream"
-    bl_order = 0
+# the status line's routine values: only what is worth reading stays in the panel (a tick error,
+# a copy's result); the counts are each tileset's, on its row of the list
+_ROUTINE_STATUS = {"", "Idle", "Connecting…", "Streaming…", "Stopped"}
 
-    @classmethod
-    def poll(cls, context):
-        return True
 
-    def draw(self, context):
-        layout = self.layout
-        scene = context.scene
-        if not hasattr(scene, "ogc3dtiles"):
-            layout.label(text="Properties not registered", icon="ERROR")
-            layout.operator("script.reload", text="Reload Scripts")
-            return
-        props = scene.ogc3dtiles
-        try:
-            from .. import globe_nav
-            globe_nav.draw_tilt_warning(layout)
-        except Exception:                                # noqa: BLE001
-            pass
-
-        from .. import online
-        if not online.allowed():
-            col = layout.column(align=True)
-            col.alert = True
-            col.label(text="Online access is off: local files only", icon="INTERNET_OFFLINE")
-            col.operator("ogc3dtiles.allow_online_access", icon="INTERNET")
-        ok, status = _cesium_status
-        if not ok:              # the backend choice itself is in the add-on preferences
-            col = layout.column(align=True)
-            col.alert = True    # Blender's red error tint
-            col.label(text=f"cesium-native-python: {status}", icon="ERROR")
-            from .. import addon_prefs as _ap
-            if _ap.wheel_install:
-                col.operator("ogc3dtiles.install_cesium_wheel", icon="IMPORT",
-                             text="Install cesium-native-python library")
-
-        box = layout.box()
-        icon = "RADIOBUT_ON" if props.is_streaming else "RADIOBUT_OFF"
-        counts = _state.get("status_counts") if props.is_streaming and _state.get("status") else None
-        if counts:                  # three cells, no icon: four-digit counts fit the sidebar's width
-            sp = box.split(factor=0.32)
-            sp.label(text=f"Visible {counts[0]}")
-            sp = sp.split(factor=0.53)
-            sp.label(text=f"Loaded {counts[1]}")
-            sp.label(text=f"Queue {counts[2]}")
-        else:
-            box.label(text=(_state.get("status") if props.is_streaming and _state.get("status")
-                            else props.status_text), icon=icon)
-        # the hint of LOD / Streaming > Cache, shown here too: that panel can be folded, and Blender has no
-        # Python call to open a registered panel. One comparison per stream unless a cache is full.
-        if _state["streams"] and _cache_hint(props) and not _python_backend_in_use(context):
-            row = box.row()
-            row.alert = True
-            row.label(text="Cache full: LOD / Streaming", icon="ERROR")     # (longer is cut in a narrow sidebar)
+def _draw_stream_controls(layout, context) -> None:
+    """What acts on every tileset, at the top of the Scene panel: the warnings that stop
+    streaming, the status worth reading, Start / Stop with Freeze and Clear All Tiles on the same
+    row, and Export Frozen while frozen tiles are selected."""
+    props = context.scene.ogc3dtiles
+    try:
+        from .. import globe_nav
+        globe_nav.draw_tilt_warning(layout)
+    except Exception:                                # noqa: BLE001
+        pass
+    from .. import online
+    if not online.allowed():
         col = layout.column(align=True)
-        big = col.row(align=True)
-        big.scale_y = 2.0           # the main action, on its own line, twice as tall
-        if not props.is_streaming:
-            big.operator("ogc3dtiles.start_stream", icon="PLAY", text="Start")
-        else:
-            big.operator("ogc3dtiles.stop_stream", icon="PAUSE", text="Stop")
-        row = col.row(align=True)
-        row.operator("ogc3dtiles.clear_tiles", icon="TRASH", text="Clear All Tiles")
-        row.operator("ogc3dtiles.freeze_tiles", icon="FREEZE", text="Freeze")
-        layout.prop(props, "max_screen_space_error", text="Max SSE (live)")    # also in LOD / Streaming
-        if any(o.type == "MESH" and "tile_url" not in o and o.users_collection
-               and any(c.name == "Frozen tiles" for c in o.users_collection) for o in context.selected_objects):
-            layout.operator("ogc3dtiles.export_frozen", icon="EXPORT")
+        col.alert = True
+        col.label(text="Online access is off: local files only", icon="INTERNET_OFFLINE")
+        col.operator("ogc3dtiles.allow_online_access", icon="INTERNET")
+    ok, status = _cesium_status
+    if not ok:              # the backend choice itself is in the add-on preferences
+        col = layout.column(align=True)
+        col.alert = True    # Blender's red error tint
+        col.label(text=f"cesium-native-python: {status}", icon="ERROR")
+        from .. import addon_prefs as _ap
+        if _ap.wheel_install:
+            col.operator("ogc3dtiles.install_cesium_wheel", icon="IMPORT",
+                         text="Install cesium-native-python library")
+    msg = props.status_text
+    if msg not in _ROUTINE_STATUS:
+        bad = msg.lower().startswith(("tick error", "copy failed"))
+        row = layout.row()
+        row.alert = bad
+        row.label(text=msg[:70], icon="ERROR" if bad else "INFO")
+    # no tileset streams, each for a reason it says on its entry (upstream's stream_tick): the first
+    # reason here too, as upstream's status box did, which this panel replaces
+    if props.is_streaming and _state.get("status") and _state.get("status_counts", ()) is None:
+        import textwrap
+        col = layout.column(align=True)
+        col.alert = True
+        for i, part in enumerate(textwrap.wrap(str(_state["status"]), 36)[:2]):
+            col.label(text=part, icon="ERROR" if i == 0 else "BLANK1")
+    row = layout.row(align=True)
+    row.scale_y = 1.6           # the main action
+    if not props.is_streaming:
+        row.operator("ogc3dtiles.start_stream", icon="PLAY", text="Start")
+    else:
+        row.operator("ogc3dtiles.stop_stream", icon="PAUSE", text="Stop")
+    row.operator("ogc3dtiles.freeze_tiles", icon="FREEZE", text="")
+    row.operator("ogc3dtiles.clear_tiles", icon="TRASH", text="")
+    if any(o.type == "MESH" and "tile_url" not in o and o.users_collection
+           and any(c.name == "Frozen tiles" for c in o.users_collection) for o in context.selected_objects):
+        layout.operator("ogc3dtiles.export_frozen", icon="EXPORT")
 
 
-class OGC3D_PT_MainPanel(_OGC3DSidebar, Panel):
-    bl_label = "Tilesets"
-    bl_idname = "OGC3D_PT_main"
-    bl_order = 1
-    bl_ui_units_x = 17                  # as a popover (a shortcut, wm.call_panel): wide enough for its labels
+def _active_entry(context):
+    """(tileset entry, its stream or None) of the list's selection, or (None, None)."""
+    props = context.scene.ogc3dtiles
+    if not 0 <= props.active_tileset < len(props.tilesets):
+        return None, None
+    it = props.tilesets[props.active_tileset]
+    return it, (_state["streams"].get(it.uid) if it.uid else None)
+
+
+def _fold(layout, data, show: str, text: str, icon: str = "NONE", use: str = ""):
+    """A folded part of a section, Blender's own fold (a layout panel, its open state in ``show``),
+    with the checkbox ``use`` in its header when it is something to switch on. Returns the layout to
+    draw in, greyed while unticked; None when folded."""
+    head, body = layout.panel_prop(data, show)
+    if use:
+        head.prop(data, use, text="")
+    head.label(text=text, icon=icon)
+    if body is not None and use:
+        body.active = bool(getattr(data, use))
+    return body
+
+
+def _list_buttons(row, add: str, remove: str, library: str):
+    """The column beside a list, the same for both sections: add, remove, then the library."""
+    col = row.column(align=True)
+    col.operator(add, icon="ADD", text="")
+    col.operator(remove, icon="REMOVE", text="")
+    col.separator()
+    col.operator(library, icon="BOOKMARKS", text="")
+    return col
+
+
+LIST_ROWS = 4                           # both lists of Data
+
+
+class _DataSection(_OGC3DSidebar):
+    """3D Tiles and Raster Overlays: two panels built the same way, a list with the selected
+    entry's settings under it."""
 
     @classmethod
     def poll(cls, context):
         return hasattr(context.scene, "ogc3dtiles")
 
+
+class OGC3D_PT_DataTiles(_DataSection, Panel):
+    """3D Tiles: the tileset list, the selected tileset's settings under it, then, for all
+    tilesets, the Geometry, Shading and Metadata folds. Its id is the one the Data panel had, so a
+    shortcut calling OGC3D_PT_main as a popover opens the tilesets."""
+    bl_label = "3D Tiles"
+    bl_idname = "OGC3D_PT_main"
+    bl_order = 2
+    bl_ui_units_x = 17                  # as a popover (a shortcut, wm.call_panel): wide enough for its labels
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon="MESH_GRID")
+
     def draw(self, context):
         layout = self.layout
         props = context.scene.ogc3dtiles
+        self._draw_entry(layout, context, props)
+        # what applies to every tileset, apart from the selected entry: always drawn, even with none
+        layout.separator(type="LINE")
         row = layout.row()
-        row.template_list("OGC3D_UL_Tilesets", "", props, "tilesets", props, "active_tileset", rows=5)
-        col = row.column(align=True)
-        col.operator("ogc3dtiles.tileset_add", icon="ADD", text="")
-        col.operator("ogc3dtiles.tileset_remove", icon="REMOVE", text="")
-        col.separator()
-        col.operator("ogc3dtiles.library_add", icon="BOOKMARKS", text="")
-        col.separator()
-        col.operator("ogc3dtiles.setup_copy", icon="COPYDOWN", text="")
-        col.operator("ogc3dtiles.setup_paste", icon="PASTEDOWN", text="")
-        if 0 <= props.active_tileset < len(props.tilesets):
-            it = props.tilesets[props.active_tileset]
-            st = _state["streams"].get(it.uid) if it.uid else None
-            from .. import blend
-            background = blend.is_background(it, st)
-            b = layout.box()                         # foldable like the boxes under it, with nothing to switch on
-            _fold_label(b.row(align=True), it, "show_properties", "Properties", "PROPERTIES")
-            if it.show_properties:
-                _draw_properties(b, it, st)
-            # per tileset, each in its own box so they read as things to switch on
-            # imagery first on what is only there to carry it (a plane, a globe, a terrain)
-            for box in (("overlays", "clipping") if it.kind in ("PLANE", "GLOBE", "TERRAIN")
-                        else ("clipping", "overlays")):
-                b = layout.box()
-                if box == "clipping":
-                    body = _fold_header(b, it, "use_clipping", "show_clipping",
-                                        f"Clipping ({len(it.clip_polygons)})" if it.clip_polygons else "Clipping",
-                                        "SHADING_BBOX")
-                    if body is not None:
-                        _draw_clipping(body, it, st, props)
-                else:                   # raster overlays draped on this tileset (cesium-native backend)
-                    body = _fold_header(b, it, "use_overlays", "show_overlays",
-                                        f"Raster overlays ({len(it.overlays)})" if it.overlays else "Raster overlays",
-                                        "TEXTURE")
-                    if body is not None:
-                        _draw_overlays(body, it, st)
-            body = _fold_header(layout.box(), it, "use_color", "show_color", "Color correction", "FCURVE")
+        row.active = False
+        row.label(text="All tilesets")
+        head, body = layout.panel("ogc3d_tiles_geometry", default_closed=True)
+        head.label(text="Geometry", icon="GEOMETRY_NODES")
+        if body is not None:
+            _draw_tile_geometry(body, props)
+        head, body = layout.panel("ogc3d_tiles_shading", default_closed=True)
+        head.label(text="Shading", icon="MATERIAL")
+        if body is not None:
+            _draw_tile_shading(body, props)
+        head, body = layout.panel("ogc3d_material_metadata", default_closed=True)
+        head.label(text="Metadata", icon="PRESET")
+        if body is not None:
+            from .. import materials as _materials
+            _materials.draw_metadata_panel(body, props)
+
+    @staticmethod
+    def _draw_entry(layout, context, props) -> None:
+        """The list, and the selected entry's settings and folds."""
+        row = layout.row()
+        row.template_list("OGC3D_UL_Tilesets", "", props, "tilesets", props, "active_tileset",
+                          rows=LIST_ROWS)
+        # Copy Setup / Paste Setup: in Blender's Edit menu (and its F3 search), few need them
+        _list_buttons(row, "ogc3dtiles.tileset_add", "ogc3dtiles.tileset_remove",
+                      "ogc3dtiles.library_add")
+        it, st = _active_entry(context)
+        if it is None:
+            if not props.tilesets:           # nothing to set up yet: say how to add an entry
+                row = layout.row(align=True)                 # the two buttons' own icons, inline
+                row.alignment = "LEFT"
+                row.label(text="Add a tileset first:", icon="ERROR")
+                row.label(text="", icon="ADD")
+                row.label(text="or")
+                row.label(text="", icon="BOOKMARKS")
+            else:
+                layout.label(text="Select an entry of the list", icon="INFO")
+            return
+        _draw_properties(layout.column(), it, st)
+        _draw_overrides(layout, it, props)
+        body = _fold(layout, it, "show_clipping",
+                     f"Clipping ({len(it.clip_polygons)})" if it.clip_polygons else "Clipping",
+                     "SHADING_BBOX", "use_clipping")
+        if body is not None:
+            _draw_clipping(body, it, st, props)
+        _draw_markers(layout, it, st, props)
+        from .. import blend
+        if blend.enabled() and (it.use_blend or blend.is_background(it, st)):
+            body = _fold(layout, it, "show_blend", "Terrain Blending (beta)", "MOD_OCEAN",
+                         "use_blend")
             if body is not None:
-                _draw_color(body, it, st, props)
-            n_ds = len(st.get("datasets") or ()) if st is not None else 0
-            from ..tileset.feature_meta import TILESET_METADATA
-            n_all = len(TILESET_METADATA.datasets_of(st.get("url") or "")) if st is not None else 0
-            if it.kind == "AGGREGATE" or n_ds or n_all:      # only a tileset of tilesets has datasets to mark
-                b = layout.box()        # the tileset's own settings
-                b = _fold_header(b, it, "dataset_empties", "show_markers",
-                                 f"Markers - datasets locations ({n_ds})" if n_ds else "Markers - datasets locations",
-                                 "PINNED")
-                if b is not None:
-                    b.prop(it, "dataset_marker_px", text="Dot radius (px)")
-                    from .. import dataset_footprints
-                    n_fp = dataset_footprints.count(props, st) if st is not None else 0
-                    row = b.row()
-                    row.active = n_fp > 0 or st is None
-                    row.prop(it, "dataset_footprints", text=f"Footprints ({n_fp})" if n_fp else "Footprints")
-                    if it.dataset_footprints and st is not None and st.get("backend") is not None and n_all:
-                        # why no outline shows: the set gives none, or only loaded datasets have an Empty to draw at
-                        n_with = sum(1 for r in TILESET_METADATA.datasets_of(st.get("url") or "") if r.get("footprint"))
-                        if not n_with:
-                            b.label(text="This set gives no footprints", icon="INFO")
-                        elif n_with > n_fp and not it.dataset_markers:
-                            b.label(text=f"{n_fp} of {n_with} outlines: tick the box below for all", icon="INFO")
-                    act = getattr(bpy.context, "active_object", None)
-                    if act is not None and act.get("ogc3dtiles_dataset") and act.parent is not None \
-                            and st is not None and act.parent.name == st.get("root_obj"):
-                        row = b.row(align=True)      # the dataset whose Empty is active: its tileset's address
-                        row.label(text=act.name[:40], icon="EMPTY_AXIS")
-                        row.operator("ogc3dtiles.dataset_url_copy", text="Copy URL", icon="COPYDOWN")
-                    b.prop(it, "dataset_markers",
-                           text=f"Also the {n_all - n_ds} datasets not loaded yet (beta)" if n_all > n_ds
-                           else "Also the datasets not loaded yet (beta)")
-                    if st is None or st.get("backend") is None:
-                        b.label(text="Start streaming: markers appear with the tiles", icon="INFO")
-            if blend.enabled() and (it.use_blend or background):
-                body = _fold_header(layout.box(), it, "use_blend", "show_blend", "Terrain blending (beta)", "MOD_OCEAN")
-                if body is not None:
-                    _draw_blend(body, it, st, props)
-            elif blend.enabled():                    # a dataset: the box is on the terrain it blends into
-                host = next((t for t in props.tilesets if t.use_blend and t != it), None)
-                if host is not None:
-                    layout.label(text=f"Blends into {host.name[:32]}", icon="MOD_OCEAN")
-        elif not props.tilesets:           # nothing to set up yet: say how to add an entry
-            row = layout.row(align=True)                 # the two buttons' own icons, inline
-            row.alignment = "LEFT"
-            row.label(text="Add a tileset first:", icon="ERROR")
-            row.label(text="", icon="ADD")
-            row.label(text="or")
-            row.label(text="", icon="BOOKMARKS")
-        else:
-            layout.label(text="Select an entry of the list", icon="INFO")
+                _draw_blend(body, it, st, props)
+        elif blend.enabled():                    # a dataset: the switch is on its terrain
+            host = next((t for t in props.tilesets if t.use_blend and t != it), None)
+            if host is not None:
+                layout.label(text=f"Blends into {host.name[:32]}", icon="MOD_OCEAN")
+
+
+class OGC3D_PT_DataOverlays(_DataSection, Panel):
+    """Raster Overlays: the selected tileset's overlays, the selected overlay's settings under them,
+    and the tileset's Color Correction."""
+    bl_label = "Raster Overlays"
+    bl_idname = "OGC3D_PT_data_overlays"
+    bl_order = 3
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, context):
+        return hasattr(context.scene, "ogc3dtiles") and _active_entry(context)[0] is not None
+
+    def draw_header(self, context):
+        self.layout.label(text="", icon="TEXTURE")   # icon and name, as 3D Tiles
+
+    def draw(self, context):
+        layout = self.layout
+        props = context.scene.ogc3dtiles
+        it, st = _active_entry(context)
+        # the switch of the tileset selected in 3D Tiles, named after it: which one they drape
+        layout.prop(it, "use_overlays", text=f"Drape on {it.name[:40]}")
+        _draw_overlays(layout, it, st)
+        layout.separator(type="LINE")             # the tileset's grading, apart from its overlays
+        body = _fold(layout, it, "show_color", "Color Correction", "FCURVE", "use_color")
+        if body is not None:
+            row = body.row()
+            row.active = False                       # (color_correct: after the overlay mixes)
+            row.label(text="The whole tileset: its texture and every overlay")
+            _draw_color(body, it, st, props)
+
+
+def _draw_overrides(layout, it, props) -> None:
+    """The selected tileset's own settings over the scene's and the preferences': its Max SSE and
+    its token, in one closed fold whose header counts those in use (its open state on show_token,
+    the Token Override's fold before)."""
+    from .tokens_ui import draw_entry_override, entry_token_overridden
+    n = int(it.use_own_sse) + int(entry_token_overridden(it))
+    head, body = layout.panel_prop(it, "show_token")
+    head.label(text=f"Overrides ({n})" if n else "Overrides", icon="OPTIONS")
+    if body is None:
+        return
+    row = body.row(align=True)
+    row.prop(it, "use_own_sse", text="")
+    sub = row.row(align=True)
+    sub.enabled = it.use_own_sse
+    sub.prop(it, "max_sse", text="Tileset Max SSE")       # over Max SSE (live), for this one
+    draw_entry_override(body, it, props)
+
+
+def _draw_markers(layout, it, st, props) -> None:
+    """Markers of the datasets of a tileset of tilesets: a fold of 3D Tiles."""
+    n_ds = len(st.get("datasets") or ()) if st is not None else 0
+    from ..tileset.feature_meta import TILESET_METADATA
+    n_all = len(TILESET_METADATA.datasets_of(st.get("url") or "")) if st is not None else 0
+    if not (it.kind == "AGGREGATE" or n_ds or n_all):      # only a tileset of tilesets has datasets
+        return
+    b = _fold(layout, it, "show_markers", f"Markers ({n_ds})" if n_ds else "Markers", "PINNED",
+              "dataset_empties")
+    if b is None:
+        return
+    b.prop(it, "dataset_marker_px", text="Dot radius (px)")
+    from .. import dataset_footprints
+    n_fp = dataset_footprints.count(props, st) if st is not None else 0
+    row = b.row()
+    row.active = n_fp > 0 or st is None
+    row.prop(it, "dataset_footprints", text=f"Footprints ({n_fp})" if n_fp else "Footprints")
+    if it.dataset_footprints and st is not None and st.get("backend") is not None and n_all:
+        # why no outline shows: the set gives none, or only loaded datasets have an Empty to draw at
+        n_with = sum(1 for r in TILESET_METADATA.datasets_of(st.get("url") or "")
+                     if r.get("footprint"))
+        if not n_with:
+            b.label(text="This set gives no footprints", icon="INFO")
+        elif n_with > n_fp and not it.dataset_markers:
+            b.label(text=f"{n_fp} of {n_with} outlines: tick the box below for all", icon="INFO")
+    act = getattr(bpy.context, "active_object", None)
+    if act is not None and act.get("ogc3dtiles_dataset") and act.parent is not None \
+            and st is not None and act.parent.name == st.get("root_obj"):
+        row = b.row(align=True)      # the dataset whose Empty is active: its tileset's address
+        row.label(text=act.name[:40], icon="EMPTY_AXIS")
+        row.operator("ogc3dtiles.dataset_url_copy", text="Copy URL", icon="COPYDOWN")
+    b.prop(it, "dataset_markers",
+           text=f"Also the {n_all - n_ds} datasets not loaded yet (beta)" if n_all > n_ds
+           else "Also the datasets not loaded yet (beta)")
+    if st is None or st.get("backend") is None:
+        b.label(text="Start streaming: markers appear with the tiles", icon="INFO")
 
 
 def _draw_properties(b, it, st) -> None:
-    """What the tileset is: its type and address, its own Max SSE, its root."""
+    """What the tileset is: its type and address, whether it has a token, its root. What it
+    overrides (its own Max SSE, its token) is the Overrides fold (``_draw_overrides``)."""
     row = b.row(align=True)
     row.prop(it, "kind", text="Type")
     if it.notes:                                     # the library's notes (licence, credit, where to look)
@@ -3452,57 +3695,31 @@ def _draw_properties(b, it, st) -> None:
         elif not value:
             b.label(text="A set name (opendata), or a manifest file", icon="INFO")
     elif it.kind == "ION":
-        b.prop(it, "ion_asset_id", text="Asset id")
-        b.prop(it, "ion_token", text="Ion Token")
-        b.operator("ogc3dtiles.library_save", icon="BOOKMARKS")
+        row = b.row(align=True)
+        row.prop(it, "ion_asset_id", text="Asset id")
+        row.operator("ogc3dtiles.library_save", text="", icon="BOOKMARKS")
     else:
         row = b.row(align=True)
         row.prop(it, "url", text="URL")
         row.operator("ogc3dtiles.tileset_browse", text="", icon="FILEBROWSER")
         row.operator("ogc3dtiles.library_save", text="", icon="BOOKMARKS")
-        if _is_ion_url(it.url.strip()):          # entries from older versions
-            b.prop(it, "ion_token", text="Ion Token")
         if it.kind == "TERRAIN":
-            b.label(text="layer.json URL. Worldwide: set a Custom origin", icon="WORLD")
+            b.label(text="layer.json URL. Worldwide: Enter Coordinates", icon="WORLD")
     from .extras import draw_entry_tools
     draw_entry_tools(b, it)
-    row = b.row(align=True)
-    row.prop(it, "use_own_sse", text="")
-    sub = row.row(align=True)
-    sub.enabled = it.use_own_sse
-    sub.prop(it, "max_sse", text="Tileset Max SSE")
-    if st is not None:
-        if st.get("error"):
-            b.label(text=st["error"][:60], icon="ERROR")
+    from .tokens_ui import draw_entry_token
+    draw_entry_token(b, it, bpy.context.scene.ogc3dtiles)  # no token: says so; its override: below
+    if st is not None and st.get("error"):
+        import textwrap
+        col = b.column(align=True)               # a long message (refused token, retry): wrapped
+        col.alert = True
+        for i, part in enumerate(textwrap.wrap(st["error"], 38)[:3]):
+            col.label(text=part, icon="ERROR" if i == 0 else "BLANK1")
     from .. import blend
     background = blend.is_background(it, st)
     if st is not None and st.get("backend") is not None and not background and not it.use_blend \
             and it.kind != "PLANE":                  # (a plane's button is next to its Height)
         b.operator("ogc3dtiles.match_heights", icon="TRIA_DOWN_BAR")
-
-
-def _fold_label(row, it, show: str, text: str, icon: str = "NONE") -> None:
-    """The name of a box and its arrow: a click on either folds or unfolds it, as on a Blender panel header."""
-    left = row.row(align=True)
-    left.alignment = "LEFT"
-    left.prop(it, show, text=text, icon=icon, emboss=False, toggle=True)
-    right = row.row(align=True)
-    right.alignment = "RIGHT"
-    right.prop(it, show, text="", icon="TRIA_DOWN" if getattr(it, show) else "TRIA_LEFT", emboss=False)
-
-
-def _fold_header(b, it, use: str, show: str, text: str, icon: str = "NONE"):
-    """The first row of a box: its checkbox, its icon and name, and an arrow that folds it, ticked or not, as a
-    Blender panel with a checkbox in its header. Returns the layout to draw the content in, greyed while the
-    box is unticked; None when folded."""
-    row = b.row(align=True)
-    row.prop(it, use, text="")
-    _fold_label(row, it, show, text, icon)
-    if not getattr(it, show):
-        return None
-    col = b.column()
-    col.active = bool(getattr(it, use))
-    return col
 
 
 def _draw_color(b, it, st, props) -> None:
@@ -3529,62 +3746,72 @@ def _draw_color(b, it, st, props) -> None:
         b.label(text="Applies while streaming", icon="INFO")
 
 
-def _draw_overlays(b, it, st) -> None:
-    """Overlay list + the selected overlay's fields, inside the tileset box."""
-    b.prop(it, "overlay_opacity", text="Opacity", slider=True)
-    b.prop(it, "overlay_detail_px", text="Raster detail px")
-    row = b.row()
-    row.template_list("OGC3D_UL_Overlays", "", it, "overlays", it, "active_overlay", rows=2)
-    col = row.column(align=True)
-    col.operator("ogc3dtiles.overlay_add", icon="ADD", text="")
-    col.operator("ogc3dtiles.overlay_remove", icon="REMOVE", text="")
-    col.operator("ogc3dtiles.overlay_library", icon="BOOKMARKS", text="")
-    if 0 <= it.active_overlay < len(it.overlays):
-        ov = it.overlays[it.active_overlay]
-        ob = b.box()
-        ob.prop(ov, "kind", text="Type")
-        if ov.kind in ("URL", "TMS", "WMTS", "WMS", "BING"):
-            ob.prop(ov, "url", text="URL")
-        if ov.kind == "GEOJSON":
-            row = ob.row(align=True)
-            row.prop(ov, "url", text="File / URL")
-            row.operator("ogc3dtiles.overlay_browse", text="", icon="FILEBROWSER")
-            # the two swatches on one row, each under its own name: a colour with an opacity shows it as a
-            # checkerboard in the right half of its swatch (Blender's drawing of a colour that has alpha)
-            row = ob.row()                           # not aligned: a gap keeps the two swatches apart
-            col = row.column(align=True)
-            col.label(text="Fill")
-            col.prop(ov, "geojson_color", text="")
-            col = row.column(align=True)
-            col.label(text="Stroke")
-            col.prop(ov, "geojson_stroke", text="")
-            ob.prop(ov, "line_width", text="Line width")
-        if ov.kind == "ION":
-            ob.prop(ov, "url", text="Asset id")
-        if ov.kind in ("ION", "BING", "GOOGLE"):
-            ob.prop(ov, "key", text="Key / token")
-        if ov.kind in ("WMTS", "WMS", "BING", "GOOGLE"):
-            ob.prop(ov, "layer", text={"WMTS": "Layer", "WMS": "Layers", "BING": "Style",
-                                       "GOOGLE": "Map type"}[ov.kind])
-        if ov.kind == "WMTS":
-            ob.prop(ov, "style", text="Style")
-            ob.prop(ov, "matrix_set", text="Matrix set")
-        if ov.kind in ("WMTS", "WMS"):
-            ob.prop(ov, "image_format", text="Format")
-        if ov.kind in ("URL", "TMS", "WMTS", "WMS"):
-            r = ob.row(align=True)
-            r.prop(ov, "min_level", text="Min level")
-            r.prop(ov, "max_level", text="Max level")
-        ob.prop(ov, "alpha", text="Opacity", slider=True)
-        # ov.water (a water surface where the overlay shows) works but has no control here yet: see water.py
-        from ..io import addon_pref
-        if addon_pref("beta_scatter", False):      # beta: Scatter on colours
-            from .. import scatter as _scatter
-            _scatter.draw(ob, ov)
-        if st is not None and st.get("mode") == "python":
-            ob.label(text="Overlays need the cesium-native backend", icon="INFO")
-        elif st is not None:
-            ob.label(text="Changes apply live", icon="INFO")
+def _draw_overlays(layout, it, st) -> None:
+    """Raster Overlays: Opacity and Raster detail px of all the tileset's overlays, the list, and
+    the selected overlay's settings under it."""
+    col = layout.column()
+    col.active = it.use_overlays
+    col.prop(it, "overlay_opacity", text="Opacity (all)", slider=True)
+    col.prop(it, "overlay_detail_px", text="Raster detail px")
+    row = layout.row()
+    row.template_list("OGC3D_UL_Overlays", "", it, "overlays", it, "active_overlay", rows=LIST_ROWS)
+    _list_buttons(row, "ogc3dtiles.overlay_add", "ogc3dtiles.overlay_remove",
+                  "ogc3dtiles.overlay_library")
+    if not 0 <= it.active_overlay < len(it.overlays):
+        if not it.overlays:
+            row = layout.row(align=True)
+            row.alignment = "LEFT"
+            row.label(text="Add imagery:", icon="INFO")
+            row.label(text="", icon="ADD")
+            row.label(text="or")
+            row.label(text="", icon="BOOKMARKS")
+        return
+    ov = it.overlays[it.active_overlay]
+    ob = layout.column()
+    ob.active = it.use_overlays
+    ob.prop(ov, "kind", text="Type")
+    if ov.kind in ("URL", "TMS", "WMTS", "WMS", "BING"):
+        ob.prop(ov, "url", text="URL")
+    if ov.kind == "GEOJSON":
+        row = ob.row(align=True)
+        row.prop(ov, "url", text="File / URL")
+        row.operator("ogc3dtiles.overlay_browse", text="", icon="FILEBROWSER")
+        # the two swatches on one row, each under its own name: a colour with an opacity shows it as a
+        # checkerboard in the right half of its swatch (Blender's drawing of a colour that has alpha)
+        row = ob.row()                           # not aligned: a gap keeps the two swatches apart
+        col = row.column(align=True)
+        col.label(text="Fill")
+        col.prop(ov, "geojson_color", text="")
+        col = row.column(align=True)
+        col.label(text="Stroke")
+        col.prop(ov, "geojson_stroke", text="")
+        ob.prop(ov, "line_width", text="Line width")
+    if ov.kind == "ION":
+        ob.prop(ov, "url", text="Asset id")
+    if ov.kind in ("WMTS", "WMS", "BING", "GOOGLE"):
+        ob.prop(ov, "layer", text={"WMTS": "Layer", "WMS": "Layers", "BING": "Style",
+                                   "GOOGLE": "Map type"}[ov.kind])
+    if ov.kind == "WMTS":
+        ob.prop(ov, "style", text="Style")
+        ob.prop(ov, "matrix_set", text="Matrix set")
+    if ov.kind in ("WMTS", "WMS"):
+        ob.prop(ov, "image_format", text="Format")
+    if ov.kind in ("URL", "TMS", "WMTS", "WMS"):
+        r = ob.row(align=True)
+        r.prop(ov, "min_level", text="Min level")
+        r.prop(ov, "max_level", text="Max level")
+    ob.prop(ov, "alpha", text="Opacity", slider=True)
+    from .tokens_ui import draw_overlay_token
+    draw_overlay_token(ob, ov)                   # ion, Bing, Google: the token, Token Override
+    # ov.water (a water surface where the overlay shows) works but has no control here yet: see water.py
+    from ..io import addon_pref
+    if addon_pref("beta_scatter", False):      # beta: Scatter on colours
+        from .. import scatter as _scatter
+        _scatter.draw(ob, ov)
+    if st is not None and st.get("mode") == "python":
+        ob.label(text="Overlays need the cesium-native backend", icon="INFO")
+    elif st is not None:
+        ob.label(text="Changes apply live", icon="INFO")
 
 
 def _draw_view_source(layout, props) -> None:
@@ -3675,64 +3902,11 @@ def _draw_clipping(b, it, st, props) -> None:
             b.label(text="Region active (Alt+B clears it)", icon="MOD_BOOLEAN")
 
 
-class OGC3D_PT_OriginPanel(_OGC3DSidebar, Panel):
-    bl_label = "Scene Origin"
-    bl_idname = "OGC3D_PT_origin"
-    bl_order = 1
-
-    def draw_header(self, context):
-        self.layout.label(text="", icon="ORIENTATION_GLOBAL")
-
-    def draw(self, context):
-        layout = self.layout
-        props = context.scene.ogc3dtiles
-        layout.prop(props, "origin_mode", text="Mode")
-        if props.origin_mode == "SEARCH":
-            row = layout.row(align=True)
-            row.prop(props, "place_query", text="", icon="VIEWZOOM")
-            row.operator("ogc3dtiles.place_search", text="", icon="FILE_REFRESH")
-            if _places:
-                box = layout.box()
-                col = box.column(align=True)
-                for i, pl in enumerate(_places):
-                    op = col.operator("ogc3dtiles.place_pick", text=pl["label"],
-                                      icon="PINNED" if pl["label"] == props.origin_place else "UNPINNED")
-                    op.index = i
-                    if pl.get("label_en"):           # the name in English under one in another script
-                        op = col.operator("ogc3dtiles.place_pick", text=pl["label_en"], icon="BLANK1")
-                        op.index = i
-            if props.place_status:
-                layout.label(text=props.place_status, icon="INFO")
-            if props.origin_place:
-                layout.label(text=props.origin_place, icon="WORLD")
-        if props.origin_mode == "DATASET":
-            layout.prop(props, "origin_dataset", text="", icon="EMPTY_SINGLE_ARROW")
-            if props.place_status:
-                layout.label(text=props.place_status, icon="INFO")
-        col = layout.column()
-        col.enabled = props.origin_mode == "CUSTOM"
-        col.prop(props, "origin_lat", text="Latitude °")
-        col.prop(props, "origin_lon", text="Longitude °")
-        col.prop(props, "origin_height", text="Height m")
-        col.prop(props, "origin_text", text="", placeholder="Paste lat, lon, height (exact)")
-        if props.origin_text_status:
-            col.label(text=props.origin_text_status, icon="INFO")
-        row = layout.row()
-        if props.origin_valid and is_local_origin(props):
-            row.label(text="Local tileset (not georeferenced)", icon="CHECKMARK")
-        else:
-            row.label(text="Origin set" if props.origin_valid else "Origin not set yet",
-                      icon="CHECKMARK" if props.origin_valid else "INFO")
-        row.operator("ogc3dtiles.origin_reset", text="", icon="FILE_REFRESH")
-        if props.origin_valid and not is_local_origin(props):
-            layout.operator("ogc3dtiles.origin_from_cursor", icon="PIVOT_CURSOR")
-            layout.operator("ogc3dtiles.sun_from_origin", icon="LIGHT_SUN")
-
-
 class OGC3D_PT_LodPanel(_OGC3DSidebar, Panel):
     bl_label = "LOD / Streaming"
     bl_idname = "OGC3D_PT_lod"
-    bl_order = 2
+    bl_order = 5                        # last: set once, then rarely changed
+    bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
         self.layout.label(text="", icon="DRIVER_DISTANCE")
@@ -3740,11 +3914,8 @@ class OGC3D_PT_LodPanel(_OGC3DSidebar, Panel):
     def draw(self, context):
         layout = self.layout
         props = context.scene.ogc3dtiles
+        layout.prop(props, "max_screen_space_error", text="Max SSE (live)")    # the only one
         _draw_view_source(layout, props)
-        col = layout.column(align=True)
-        col.label(text="Settings")
-        col.prop(props, "max_screen_space_error", text="Max SSE (live)")
-        col.prop(props, "max_concurrent_requests", text="Concurrent Requests")
         col = layout.column(align=True)
         col.prop(props, "tile_bounds", text="Tile bounds")
         if props.tile_bounds != "OFF":
@@ -3754,73 +3925,38 @@ class OGC3D_PT_LodPanel(_OGC3DSidebar, Panel):
                 row.prop(props, "tile_bounds_color", text="")
             row.prop(props, "tile_bounds_width", text="Width")
             row.prop(props, "tile_bounds_depth", text="", icon="HIDE_ON")
-        n_out = 0 if _python_backend_in_use(context) else _cache_hint(props)
-        wm = context.window_manager
-        if hasattr(wm, "ogc3d_lod_cache_open"):      # open state on a property: the hint can open it
-            sub_h, sub = layout.panel_prop(wm, "ogc3d_lod_cache_open")
-        else:
-            sub_h, sub = layout.panel("ogc3d_lod_cache", default_closed=True)
-        sub_h.label(text="Cache", icon="ERROR" if n_out else "NONE")
-        if sub:
-            if _python_backend_in_use(context):     # the pure Python traversal only
-                sub.prop(props, "max_loaded_tiles", text="Max Tiles / tileset")
+        python = _python_backend_in_use(context)
+        if python:                                   # the pure Python traversal: what it selects
+            sub_h, sub = layout.panel("ogc3d_lod_python", default_closed=True)
+            sub_h.label(text="Pure Python Backend")
+            if sub:
                 row = sub.row(align=True)
                 row.prop(props, "foveated_cone", text="Foveation cone")
                 row.prop(props, "foveated_relaxation", text="Edge SSE relax")
                 sub.prop(props, "detail_falloff", text="Detail Falloff m")
                 sub.prop(props, "load_distance", text="Max Distance m")
-            else:
-                sub.prop(props, "native_cache_mb", text="cesium-native cache MB")
-                if n_out:
-                    col = sub.column(align=True)
-                    col.label(text=f"Cache full: {n_out} tiles unloaded in 10 s", icon="INFO")
-                    col.label(text="as they left the view. A bigger cache keeps")
-                    col.label(text="them: more memory (RAM), slower updates.")
-            row = sub.row(align=True)
-            row.prop(props, "use_disk_cache", text="Disk cache")
-            row.operator("ogc3dtiles.clear_cache", icon="TRASH", text="")
-        # how much tile building the viewport loop does per tick: viewport only, renders wait for every tile
-        perf_h, perf = layout.panel("ogc3d_lod_viewport_perf", default_closed=True)
-        perf_h.label(text="Viewport Performance")
-        if perf:
-            col = perf.column(align=True)
-            col.prop(props, "imports_per_tick", text="Imports / tick")
-            col.prop(props, "nav_build_ms", text="Build ms while navigating")
-            col.prop(props, "gather_ms", text="Gather tiles for ms")
-            perf.prop(props, "idle_batches")
-            col.prop(props, "max_elements_m", text="Max points / vertices (M, beta)")
-            perf.prop(props, "tile_shaders")
-            ad = context.preferences.addons.get(__package__.rpartition(".")[0])
-            if ad is not None and hasattr(ad.preferences, "material_templates"):
-                perf.prop(ad.preferences, "material_templates")     # an add-on preference: every scene
-            if ad is not None and hasattr(ad.preferences, "decoded_textures"):
-                perf.prop(ad.preferences, "decoded_textures", text="Decoded textures (more memory)")
-            if props.max_elements_m > 0 and props.is_streaming:
-                perf.label(text=f"Shown: {_state.get('cap_total', 0) / 1e6:.2f} M   "
-                                f"SSE x{_state.get('cap_factor', 1.0):.2f}", icon="INFO")
+        if props.max_elements_m > 0 and props.is_streaming:
+            layout.label(text=f"Shown: {_state.get('cap_total', 0) / 1e6:.2f} M   "
+                              f"SSE x{_state.get('cap_factor', 1.0):.2f}", icon="INFO")
         # counted only while this section is open, at most once a second
         st_h, st_b = layout.panel("ogc3d_lod_stats", default_closed=True)
         st_h.label(text="Statistics")
         if st_b:
             _draw_stats(st_b)
+        # Concurrent Requests, the caches and the build budgets: per computer, in the preferences
+        _prefs_button(layout, "Performance and Cache…")
 
 
-def _open_cache_on_hint(props, st, now) -> None:
-    """The first time a stream's cache is found too small, its sub-panel opens to show the hint, once per stream:
-    closed again, it stays closed (its header keeps a warning icon while the hint holds)."""
-    from ..tileset.budget import cache_too_small
-    used = (st.get("stats") or {}).get("bytes") or 0
-    if not cache_too_small(used, st.get("cache_mb", props.native_cache_mb), st.get("unload_times") or [], now):
-        return
-    st["cache_hint_shown"] = True
-    try:
-        bpy.context.window_manager.ogc3d_lod_cache_open = True
-    except (AttributeError, TypeError):
-        pass
+def _prefs_button(layout, text: str) -> None:
+    """The add-on preferences, opened at this add-on: Performance, Cache, Tokens and Keys."""
+    op = layout.operator("preferences.addon_show", text=text, icon="PREFERENCES")
+    op.module = __package__.rpartition(".")[0]
 
 
 def _cache_hint(props) -> int:
-    """Tiles unloaded in the last 10 s by a stream whose cesium-native cache is full, or 0 (budget.cache_too_small)."""
+    """Tiles unloaded in the last 10 s by a stream whose cesium-native cache is full, or 0
+    (budget.cache_too_small). Shown only in the preferences, next to the cache size: a full cache
+    is how it is meant to work."""
     from ..tileset.budget import cache_too_small
     now = time.monotonic()
     worst = 0
@@ -3972,87 +4108,57 @@ def _draw_stats(layout) -> None:
     _stats_block(layout.column(align=True), STATS_DATA, rows)
 
 
-class OGC3D_PT_DisplayPanel(_OGC3DSidebar, Panel):
-    bl_label = "Nodes: Geometry"
-    bl_idname = "OGC3D_PT_display"
-    bl_order = 3
-
-    def draw_header(self, context):
-        self.layout.label(text="", icon="OUTLINER_DATA_POINTCLOUD")
-
-    def draw(self, context):
-        layout = self.layout
-        props = context.scene.ogc3dtiles
-        from .. import node_rows
-        node_rows.draw(layout, props, "tile_geometry", "Shared geometry nodes", "GEOMETRY")
-        layout.operator_menu_enum("ogc3dtiles.geometry_demo", "demo", text="Demo graphs",
-                                  icon="GEOMETRY_NODES")
-        layout.prop(props, "hide_relation_lines", text="Hide relation lines")
-        # point clouds: display type, sizing, adaptive size; folded, these rows are the longest of the panel
-        ph, pl = layout.panel("ogc3d_points", default_closed=True)
-        ph.label(text="Point Clouds", icon="OUTLINER_OB_POINTCLOUD")
-        if pl is not None:
+def _draw_tile_geometry(layout, props) -> None:
+    """3D Tiles > Geometry, for every tileset: the shared geometry nodes, the demo graphs, the
+    relation lines and the folded Point Clouds section."""
+    from .. import node_rows
+    node_rows.draw(layout, props, "tile_geometry", "Shared geometry nodes", "GEOMETRY")
+    layout.operator_menu_enum("ogc3dtiles.geometry_demo", "demo", text="Demo graphs",
+                              icon="GEOMETRY_NODES")
+    layout.prop(props, "hide_relation_lines", text="Hide relation lines")
+    # point clouds: display type, sizing, adaptive size; folded, these rows are the longest of the panel
+    ph, pl = layout.panel("ogc3d_points", default_closed=True)
+    ph.label(text="Point Clouds", icon="OUTLINER_OB_POINTCLOUD")
+    if pl is not None:
+        row = pl.row(align=True)
+        row.prop(props, "point_display", text="Points")
+        op = row.operator("ogc3dtiles.open_nodes", text="", icon="NODETREE")
+        op.kind = "POINTS"
+        pl.prop(props, "point_radius_mode", text="Radius")
+        if props.point_radius_mode == "UNIFORM":
+            pl.prop(props, "point_radius", text="Radius m")
+        elif props.point_radius_mode == "ADAPTIVE":
+            pl.prop(props, "point_scale", text="Point scale")
             row = pl.row(align=True)
-            row.prop(props, "point_display", text="Points")
-            op = row.operator("ogc3dtiles.open_nodes", text="", icon="NODETREE")
-            op.kind = "POINTS"
-            pl.prop(props, "point_radius_mode", text="Radius")
-            if props.point_radius_mode == "UNIFORM":
-                pl.prop(props, "point_radius", text="Radius m")
-            elif props.point_radius_mode == "ADAPTIVE":
-                pl.prop(props, "point_scale", text="Point scale")
-                row = pl.row(align=True)
-                row.prop(props, "point_adapt_min_px", text="Min px")
-                row.prop(props, "point_adapt_max_px", text="Max px")
-            elif props.point_radius_mode == "SCREEN":
-                row = pl.row(align=True)
-                row.prop(props, "point_px", text="Pixels")
-                row.prop(props, "point_px_min_m", text="Min m")
-                row.prop(props, "point_px_max_m", text="Max m")
-            else:
-                pl.prop(props, "point_scale", text="Point scale")
-            if props.point_radius_mode in {"ADAPTIVE", "AUTO"}:
-                pl.prop(props, "point_adaptive")
-            if props.point_display == "MESH":
-                pl.label(text="Solid mode: Shading → Color → Attribute", icon="INFO")
-            elif props.point_display == "DISCS":
-                pl.label(text="Discs follow glTF normals, else face the view", icon="INFO")
-        if any(o.get("splats") for o in bpy.data.objects):
-            from ..io import SPLATS_NODEGROUP, splats_supported
-            row = layout.row(align=True)
-            row.label(text=("Gaussian splat tiles: native 3DGS point clouds" if splats_supported()
-                            else "Splat tiles shown as points (Blender 5.3+ renders splats)"),
-                      icon="OUTLINER_OB_POINTCLOUD" if splats_supported() else "INFO")
-            _group_button(row, SPLATS_NODEGROUP)
+            row.prop(props, "point_adapt_min_px", text="Min px")
+            row.prop(props, "point_adapt_max_px", text="Max px")
+        elif props.point_radius_mode == "SCREEN":
+            row = pl.row(align=True)
+            row.prop(props, "point_px", text="Pixels")
+            row.prop(props, "point_px_min_m", text="Min m")
+            row.prop(props, "point_px_max_m", text="Max m")
+        else:
+            pl.prop(props, "point_scale", text="Point scale")
+        if props.point_radius_mode in {"ADAPTIVE", "AUTO"}:
+            pl.prop(props, "point_adaptive")
+        if props.point_display == "MESH":
+            pl.label(text="Solid mode: Shading → Color → Attribute", icon="INFO")
+        elif props.point_display == "DISCS":
+            pl.label(text="Discs follow glTF normals, else face the view", icon="INFO")
+    if any(o.get("splats") for o in bpy.data.objects):
+        from ..io import SPLATS_NODEGROUP, splats_supported
+        row = layout.row(align=True)
+        row.label(text=("Gaussian splat tiles: native 3DGS point clouds" if splats_supported()
+                        else "Splat tiles shown as points (Blender 5.3+ renders splats)"),
+                  icon="OUTLINER_OB_POINTCLOUD" if splats_supported() else "INFO")
+        _group_button(row, SPLATS_NODEGROUP)
 
 
-class OGC3D_PT_MaterialsPanel(_OGC3DSidebar, Panel):
-    bl_label = "Nodes: Material"
-    bl_idname = "OGC3D_PT_materials"
-    bl_order = 4
-
-    def draw_header(self, context):
-        self.layout.label(text="", icon="MATERIAL")
-
-    def draw(self, context):
-        layout = self.layout
-        props = context.scene.ogc3dtiles
-        from .. import materials as _materials
-        _materials.draw_panel(layout, props)
-
-
-class OGC3D_PT_MetadataPanel(_OGC3DSidebar, Panel):
-    bl_label = "Nodes: Metadata"
-    bl_idname = "OGC3D_PT_metadata"
-    bl_order = 5
-    bl_ui_units_x = 17
-
-    def draw_header(self, context):
-        self.layout.label(text="", icon="PRESET")
-
-    def draw(self, context):
-        from .. import materials as _materials
-        _materials.draw_metadata_panel(self.layout, context.scene.ogc3dtiles)
+def _draw_tile_shading(layout, props) -> None:
+    """3D Tiles > Shading, for every tileset: the shared shader nodes, the looks, back faces and a
+    tile's own material. Metadata, which colours the same material, is the fold after it."""
+    from .. import materials as _materials
+    _materials.draw_panel(layout, props)
 
 
 class OGC3D_PT_PhasesPanel(_OGC3DSidebar, Panel):
@@ -4072,25 +4178,12 @@ class OGC3D_PT_PhasesPanel(_OGC3DSidebar, Panel):
         phases.draw_panel(self.layout, context)
 
 
-class OGC3D_PT_CompositorPanel(_OGC3DSidebar, Panel):
-    bl_label = "Nodes: Compositing"
-    bl_idname = "OGC3D_PT_compositor"
-    bl_order = 6
-
-    def draw_header(self, context):
-        self.layout.label(text="", icon="NODE_COMPOSITING")
-
-    def draw(self, context):
-        layout = self.layout
-        props = context.scene.ogc3dtiles
-        from .. import compositor as _compositor
-        _compositor.draw_panel(layout, props)
-
-
 class OGC3D_PT_RenderPanel(_OGC3DSidebar, Panel):
+    """Render: which view selects the tiles, the converged animation, then the Compositing fold (the
+    beauty compositor nodes and the atmosphere preset)."""
     bl_label = "Render"
     bl_idname = "OGC3D_PT_render"
-    bl_order = 7
+    bl_order = 4
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):
@@ -4118,6 +4211,11 @@ class OGC3D_PT_RenderPanel(_OGC3DSidebar, Panel):
             col.label(text=capped[0], icon="ERROR")
             col.label(text=capped[1], icon="BLANK1")
         layout.label(text="Output: scene Output path, per frame", icon="FILE_FOLDER")
+        head, body = layout.panel("ogc3d_render_compositing", default_closed=True)
+        head.label(text="Compositing", icon="NODE_COMPOSITING")
+        if body is not None:
+            from .. import compositor as _compositor
+            _compositor.draw_panel(body, props)
 
 
 class OGC3D_OT_RenderConverged(Operator):
@@ -4448,36 +4546,6 @@ def _view_all_nodes(context, area):
         pass
 
 
-class OGC3D_PT_CoordPanel(_OGC3DSidebar, Panel):
-    bl_label = "Coordinate Info"
-    bl_idname = "OGC3D_PT_coord"
-    bl_order = 9
-    bl_options = {"DEFAULT_CLOSED"}
-
-    def draw(self, context):
-        layout = self.layout
-        box = layout.box()
-        col = box.column(align=True)
-        col.label(text="ENU ↔ Blender XYZ:  E→X  N→Y  U→Z")
-        col.label(text="Tile Empty = ENU·T_tile·RTC (Y-up)")
-        scene = context.scene
-        if not hasattr(scene, "ogc3dtiles"):
-            return
-        props = scene.ogc3dtiles
-        cursor = scene.cursor.location
-        try:
-            from ..tileset.traversal import blender_to_ecef
-            lat, lon, h = origin_lla(props)
-            x, y, z = blender_to_ecef(tuple(cursor), lat, lon, h)
-            clat, clon, ch = ecef_to_geodetic(x, y, z)
-            layout.separator()
-            layout.label(text=f"Origin: {lat:.5f}°, {lon:.5f}°, {h:.1f}m")
-            layout.label(text=f"Cursor: {clat:.6f}°, {clon:.6f}°, {ch:.1f}m")
-            layout.label(text=f"ECEF: {x:.0f}  {y:.0f}  {z:.0f}")
-        except Exception:
-            pass
-
-
 # ── Registration ──────────────────────────────────────────────────────────────
 _classes = [
     OGC3D_OT_OpenNodes,
@@ -4496,6 +4564,7 @@ _classes = [
     OGC3D_OT_StopStream,
     OGC3D_OT_OriginFromCursor,
     OGC3D_OT_OriginReset,
+    *origin_change.classes,
     OGC3D_OT_PlaceSearch,
     OGC3D_OT_PlacePick,
     OGC3D_OT_RelationLines,
@@ -4507,19 +4576,13 @@ _classes = [
     OGC3D_OT_ClearCache,
     OGC3D_OT_ModalStream,
     OGC3D_UL_Tilesets,
-    OGC3D_PT_StreamPanel,
-    OGC3D_PT_MainPanel,
-    OGC3D_PT_OriginPanel,
+    OGC3D_PT_DataTiles,
+    OGC3D_PT_DataOverlays,
     OGC3D_PT_LodPanel,
-    OGC3D_PT_DisplayPanel,
-    OGC3D_PT_MaterialsPanel,
-    OGC3D_PT_MetadataPanel,
     OGC3D_PT_PhasesPanel,
     phases.OGC3D_OT_PhasesBuild,
     phases.OGC3D_OT_PhaseFromStrokes,
-    OGC3D_PT_CompositorPanel,
     OGC3D_PT_RenderPanel,
-    OGC3D_PT_CoordPanel,
 ]
 
 
@@ -4552,9 +4615,9 @@ def register():
         bpy.utils.register_class(cls)
     from . import extras
     extras.register()
-    bpy.types.WindowManager.ogc3d_lod_cache_open = bpy.props.BoolProperty(
-        name="Cache", default=False, options={"SKIP_SAVE"},
-        description="Open the Cache section (it opens by itself when the cesium-native cache is too small)")
+    from . import origin_panel, tokens_ui
+    origin_panel.register()
+    tokens_ui.register()
     if not bpy.app.background and not bpy.app.timers.is_registered(_eye_tick):
         bpy.app.timers.register(_eye_tick, first_interval=1.0, persistent=True)
     if _clip_depsgraph_watch not in bpy.app.handlers.depsgraph_update_post:
@@ -4576,8 +4639,6 @@ def register():
 
 
 def unregister():
-    if hasattr(bpy.types.WindowManager, "ogc3d_lod_cache_open"):
-        del bpy.types.WindowManager.ogc3d_lod_cache_open
     if bpy.app.timers.is_registered(_eye_tick):
         bpy.app.timers.unregister(_eye_tick)
     if _clip_depsgraph_watch in bpy.app.handlers.depsgraph_update_post:
@@ -4603,6 +4664,9 @@ def unregister():
                 dm.shutdown()
             except Exception:
                 pass
+    from . import origin_panel, tokens_ui
+    tokens_ui.unregister()
+    origin_panel.unregister()
     from . import extras
     extras.unregister()
     from . import plane

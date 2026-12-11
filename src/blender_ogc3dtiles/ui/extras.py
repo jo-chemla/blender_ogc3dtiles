@@ -685,7 +685,8 @@ class OGC3D_OT_TilesetCopy(Operator):
                     url, dest, extent=extent, min_geometric_error=min_ge, ion_token=ion_token,
                     progress=progress, cancel=lambda: _export["cancel"])
             except Exception as exc:                 # noqa: BLE001
-                _export["error"] = str(exc) or exc.__class__.__name__
+                from .. import tokens
+                _export["error"] = tokens.redact(str(exc), (ion_token,)) or exc.__class__.__name__
 
         _export["thread"] = threading.Thread(target=run, name="ogc3d-export", daemon=True)
         _export["thread"].start()
@@ -915,9 +916,19 @@ _classes = [
 ]
 
 
+def _edit_menu(self, context):
+    """Copy Setup / Paste Setup in Blender's Edit menu, so the F3 menu search finds them (they
+    have no button in the sidebar)."""
+    layout = self.layout
+    layout.separator()
+    layout.operator("ogc3dtiles.setup_copy", text="Copy 3D Tiles Setup", icon="COPYDOWN")
+    layout.operator("ogc3dtiles.setup_paste", text="Paste 3D Tiles Setup", icon="PASTEDOWN")
+
+
 def register():
     for cls in _classes:
         bpy.utils.register_class(cls)
+    bpy.types.TOPBAR_MT_edit.append(_edit_menu)
     wm = bpy.types.WindowManager
     wm.ogc3d_lib_rows = CollectionProperty(type=OGC3D_LibraryRow)
     wm.ogc3d_lib_active = IntProperty(default=-1)
@@ -925,6 +936,7 @@ def register():
 
 def unregister():
     _export["cancel"] = True
+    bpy.types.TOPBAR_MT_edit.remove(_edit_menu)
     del bpy.types.WindowManager.ogc3d_lib_active
     del bpy.types.WindowManager.ogc3d_lib_rows
     for cls in reversed(_classes):

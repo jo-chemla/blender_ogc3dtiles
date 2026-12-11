@@ -16,6 +16,7 @@ from bpy.types import AddonPreferences, Operator
 from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, StringProperty
 
 from .tileset.backend import get_available_backends, probe_cesium
+from .tileset.props import TILE_SHADERS, _on_concurrent_requests
 
 try:                        # absent from the zips built for extensions.blender.org, which carry the wheel
     from . import wheel_install
@@ -67,6 +68,22 @@ def _get_prefs(context):
 
 def _save_prefs(_self, context):
     context.preferences.is_dirty = True
+
+
+def _draw_cache_use(layout, context) -> None:
+    """Under the cache size, while a stream's cache is at its limit: what happens then, in a neutral
+    line. It is how the cache is meant to work, like a noise threshold, not a fault."""
+    try:
+        from . import ui
+        props = getattr(context.scene, "ogc3dtiles", None)
+        n = ui._cache_hint(props) if props is not None and ui._state["streams"] else 0
+    except Exception:                                # noqa: BLE001
+        return
+    if n:
+        row = layout.row()
+        row.active = False
+        row.label(text=f"At its limit: the least recently seen tiles are unloaded first "
+                       f"({n} in the last 10 s)")
 
 
 class OGC3DTilesPreferences(AddonPreferences):
@@ -121,6 +138,89 @@ class OGC3DTilesPreferences(AddonPreferences):
                     "downloaded and pip-installed into Blender's Python",
         default="jo-chemla/cesium-native-python",
     )
+    # ── Tokens and keys: every file, never in a .blend (tokens.py) ─────────────
+    default_ion_token: StringProperty(
+        name="Cesium ion Token",
+        description="Used by every Cesium ion entry and overlay without a Token Override of its "
+                    "own. Kept in Blender's preferences, not in the .blend: a file you share "
+                    "carries no token",
+        subtype="PASSWORD", default="", update=_save_prefs)
+    google_maps_key: StringProperty(
+        name="Google Map Tiles API Key",
+        description="Put in the key= of a Google Photorealistic 3D Tiles URL "
+                    "(tile.googleapis.com) that has none, or YOUR_API_KEY, when it is requested "
+                    "(the entry's URL is not changed), and used by Google raster overlays without "
+                    "a Token Override. Kept in Blender's preferences, not in the .blend",
+        subtype="PASSWORD", default="", update=_save_prefs)
+    bing_maps_key: StringProperty(
+        name="Bing Maps Key",
+        description="Used by Bing Maps raster overlays without a Token Override. Kept in Blender's "
+                    "preferences, not in the .blend",
+        subtype="PASSWORD", default="", update=_save_prefs)
+    # ── Performance and caches of this computer: read by the scene properties of the same name
+    # (tileset.props._pref_backed), so they apply to every file ─────────────────
+    max_concurrent_requests: IntProperty(
+        name="Concurrent Requests",
+        description="Tiles requested at once, per tileset. cesium-native: tile loads in flight "
+                    "(download and decoding), live; 20 is its own default. Python backend: "
+                    "parallel downloads, applied at the next Start",
+        default=20, min=1, max=64, update=_on_concurrent_requests)
+    native_cache_mb: IntProperty(
+        name="cesium-native cache (MB)",
+        description="Not a cap on what is shown. cesium-native only uses it to decide how many "
+                    "tiles to keep once they are no longer shown, so that returning to a view is "
+                    "instant. Tiles in view are never dropped, even far over the limit. Counts "
+                    "cesium-native's own copy in RAM, not Blender's meshes or GPU memory. Applies "
+                    "at the next Start",
+        default=512, min=0, soft_max=8192)
+    use_disk_cache: BoolProperty(
+        name="Disk cache",
+        description="Keep downloaded tiles in the cache folder, so coming back to a place is fast",
+        default=True)
+    imports_per_tick: IntProperty(
+        name="Imports per tick",
+        description="Tiles built per 50 ms tick of the streaming loop (update and draw of the "
+                    "viewport): lower keeps the UI smoother while loading, higher fills the view "
+                    "faster. Converged renders wait for every tile whatever it is. Live",
+        default=4, min=1, max=16)
+    nav_build_ms: FloatProperty(
+        name="Build budget while navigating (ms)",
+        description="While the view moves (and 0.3 s after), tile building gets this many "
+                    "milliseconds per tick instead of the Imports / tick budget, so orbiting "
+                    "stays fluid; loading catches up once the view rests. 0 = no change",
+        default=8.0, min=0.0, max=200.0)
+    gather_ms: FloatProperty(
+        name="Gather tiles for (ms)",
+        description="With the view at rest, tiles that finish loading are gathered for this long, "
+                    "then built and shown together, in fewer and longer steps. 0, the default, "
+                    "builds tiles at every step. While the view moves, tiles are gathered for 150 "
+                    "ms whatever this says. Renders are not affected",
+        default=0.0, min=0.0, max=2000.0, step=1000, precision=0)
+    idle_batches: BoolProperty(
+        name="Longer steps while idle",
+        description="While nobody clicks, turns the wheel or presses a key and the view is at "
+                    "rest, a step of the streaming loop builds tiles for as long as Blender took "
+                    "to update and redraw after the last ones (up to five times the Imports / tick "
+                    "budget). A click, the wheel or a key brings the short steps back",
+        default=True)
+    max_elements_m: FloatProperty(
+        name="Max points / vertices (millions)",
+        description="Cap on the points and mesh vertices shown, all tilesets together. Over it, "
+                    "every tileset is streamed coarser (its SSE is multiplied) until the view "
+                    "fits; detail returns when there is room. 0 = no cap. Live",
+        default=0.0, min=0.0, soft_max=100.0, step=50, precision=1)
+    tile_shaders: EnumProperty(
+        name="Tile materials",
+        description="When the nodes of Color correction and Terrain blending are put in the tile "
+                    "materials. Blender goes through a material again each time nodes are added to "
+                    "it: seconds of frozen viewport for a thousand tiles. Applies to the tiles "
+                    "that load from now on",
+        items=TILE_SHADERS, default="ALWAYS")
+    max_loaded_tiles: IntProperty(
+        name="Max Loaded Tiles",
+        description="Pure Python backend: evict least-recently-wanted hidden tiles beyond this "
+                    "count, per tileset",
+        default=500, min=10, max=5000)
     # ── Place search (Scene Origin > Search place) ────────────────────────────
     photon_url: StringProperty(
         name="Photon geocoder",
@@ -221,7 +321,7 @@ class OGC3DTilesPreferences(AddonPreferences):
         default=False)
     beta_material_controls: BoolProperty(
         name="Material controls",
-        description="Relight sliders in the Nodes: Material panel, gold transfer included. Off, the "
+        description="Relight sliders in 3D Tiles > Shading, gold transfer included. Off, the "
                     "shared 'OGC3D Relight' node group is the place to edit them",
         default=False)
     direct_mesh: BoolProperty(
@@ -316,10 +416,55 @@ class OGC3DTilesPreferences(AddonPreferences):
             sub.label(text="Python-only build: the cesium-native wheel is downloaded from GitHub "
                            "(jo-chemla/cesium-native-python)", icon="URL")
 
+        # ── Tokens and keys ───────────────────────────────────────────────────
+        boxt = layout.box()
+        boxt.label(text="Tokens and Keys", icon="KEY_HLT")
+        col = boxt.column()
+        col.prop(self, "default_ion_token")
+        col.prop(self, "google_maps_key")
+        col.prop(self, "bing_maps_key")
+        props = getattr(getattr(context, "scene", None), "ogc3dtiles", None)
+        legacy = (getattr(props, "cesium_ion_token", "") or "").strip()
+        if legacy and legacy != (self.default_ion_token or "").strip():
+            row = boxt.row()                         # older versions kept the token in the .blend
+            row.label(text="The open file holds a Cesium ion token", icon="INFO")
+            op = row.operator("ogc3dtiles.token_to_prefs", text="Copy to Preferences")
+            op.source = "SCENE_ION"
+        sub = boxt.row()
+        sub.active = False
+        sub.label(text="Each tileset and overlay can override them "
+                       "(Token Override, saved in the .blend)")
+
+        # ── Performance of this computer ─────────────────────────────────────
+        boxf = layout.box()
+        boxf.label(text="Performance", icon="MEMORY")
+        col = boxf.column()
+        col.prop(self, "max_concurrent_requests", text="Concurrent Requests")
+        col.prop(self, "native_cache_mb", text="cesium-native cache MB")
+        _draw_cache_use(col, context)
+        col.separator()
+        col.prop(self, "imports_per_tick", text="Imports / tick")
+        col.prop(self, "nav_build_ms", text="Build ms while navigating")
+        col.prop(self, "gather_ms", text="Gather tiles for ms")
+        col.prop(self, "idle_batches")
+        col.prop(self, "max_elements_m", text="Max points / vertices (M, beta)")
+        col.separator()
+        col.prop(self, "tile_shaders")
+        col.prop(self, "material_templates")
+        col.prop(self, "decoded_textures", text="Decoded textures (more memory)")
+        col.separator()
+        col.prop(self, "max_loaded_tiles", text="Max Tiles / tileset (Python backend)")
+        sub = boxf.row()
+        sub.active = False
+        sub.label(text="For this computer, every file. Max SSE and Stream for stay in the scene")
+
         # ── Cache / library ───────────────────────────────────────────────────
         boxc = layout.box()
         boxc.label(text="Cache, local tilesets, library", icon="FILE_CACHE")
         col = boxc.column()
+        row = col.row(align=True)
+        row.prop(self, "use_disk_cache", text="Disk cache")
+        row.operator("ogc3dtiles.clear_cache", icon="TRASH", text="")
         col.prop(self, "cache_dir", text="Cache Folder")
         row = col.row(align=True)
         row.prop(self, "cache_max_gb", text="Size Cap (GB)")
@@ -343,7 +488,7 @@ class OGC3DTilesPreferences(AddonPreferences):
 
         # ── Place search ───────────────────────────────────────────────────────
         boxp = layout.box()
-        boxp.label(text="Place search (Scene Origin)", icon="VIEWZOOM")
+        boxp.label(text="Place search (Scene > Origin)", icon="VIEWZOOM")
         col = boxp.column()
         col.prop(self, "photon_url", text="Geocoder")
         col.prop(self, "geocoder_fallback_url", text="Fallback Geocoder")
@@ -371,9 +516,7 @@ class OGC3DTilesPreferences(AddonPreferences):
             return
         body.prop(self, "traversal_backend", text="Backend")
         body.prop(self, "direct_mesh")
-        body.prop(self, "material_templates")
         body.prop(self, "tile_pool")
-        body.prop(self, "decoded_textures")
         body.prop(self, "coarse_grid")
         if wheel_install:
             body.prop(self, "cesium_wheel_repo", text="Wheel release repo")

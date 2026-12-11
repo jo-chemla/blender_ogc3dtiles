@@ -646,6 +646,10 @@ def reanchor(context, anchor_world) -> bool:
     g = globe()
     if g is None or ui.is_local_origin(props) or not props.origin_valid:
         return False
+    from . import scene_georef
+    # the origin stays at the GeoScene's crs x / crs y
+    if scene_georef.pins_origin(scene):
+        return False
     G0 = similarity(_np(g.matrix_world))                   # read back from single precision: one scale again
     E0 = _E(origin_lla(props))
     W = G0 @ E0                                            # ECEF -> world; stays the same
@@ -786,6 +790,14 @@ class OGC3D_OT_GlobeNav(Operator):
     """Navigate like a globe: the wheel zooms about the cursor, middle drag orbits around the point under it, Shift+middle drag grabs the globe. Click again to stop"""
     bl_idname = "ogc3dtiles.globe_nav"
     bl_label = "Globe Navigation"
+
+    @classmethod
+    def description(cls, context, properties):
+        # the how-to, one gesture per line, as the panel showed it before
+        return ("Navigate like a globe, until clicked again\n"
+                "Wheel: zoom about the cursor\n"
+                "Middle drag: orbit around the point\n"
+                "Shift + middle drag: grab the globe")
 
     def invoke(self, context, event):
         if _nav["active"]:
@@ -1154,7 +1166,7 @@ class OGC3D_PT_GlobeNav(Panel):
     bl_category = "3D Tiles"
     bl_label = "Globe Navigation (beta)"
     bl_idname = "OGC3D_PT_globe_nav"
-    bl_parent_id = "OGC3D_PT_origin"          # a section of Scene Origin: both move the origin
+    bl_parent_id = "OGC3D_PT_origin"          # a section of the Scene panel, under the origin
     bl_options = {"HIDE_HEADER"}              # its fold is a layout panel drawn below (closed by default)
 
     @classmethod
@@ -1163,8 +1175,8 @@ class OGC3D_PT_GlobeNav(Panel):
 
     def draw(self, context):
         on = _nav["active"]
-        # a fold of its own inside Scene Origin, closed until asked for; its header keeps the Stop button
-        # while the mode is on, so a closed fold never hides the way out
+        # a fold of its own inside the Scene panel, closed until asked for; its header keeps the
+        # Stop button while the mode is on, so a closed fold never hides the way out
         wm = context.window_manager
         if hasattr(wm, "ogc3d_globe_nav_open"):       # its open state on a property, like the Cache fold
             head, layout = self.layout.panel_prop(wm, "ogc3d_globe_nav_open")
@@ -1187,11 +1199,7 @@ class OGC3D_PT_GlobeNav(Panel):
         g = globe()
         if g is None:
             return
-        col = layout.column(align=True)
-        col.label(text="Wheel: zoom about the cursor")
-        col.label(text="Middle drag: orbit around the point")
-        col.label(text="Shift + middle drag: grab the globe")
-        s = globe_scale(g)
+        s = globe_scale(g)                            # how to navigate: in the button's tooltip
         col = layout.column(align=True)                     # one value, typed either way: ×0.01 is 1:100
         for label, name in (("World scale ×", "ogc3d_globe_scale_x"), ("World scale 1:", "ogc3d_globe_scale_n")):
             split = col.split(factor=0.45, align=True)      # the label apart: inside a narrow field it is dropped
@@ -1259,7 +1267,7 @@ def register():
         bpy.utils.register_class(c)
     bpy.types.WindowManager.ogc3d_globe_nav_open = bpy.props.BoolProperty(
         name="Globe Navigation (beta)", default=False, options={"SKIP_SAVE"},
-        description="Show the Globe Navigation section of Scene Origin")
+        description="Show the Globe Navigation section of the Scene panel")
     bpy.types.WindowManager.ogc3d_globe_frame = bpy.props.BoolProperty(
         name="Frame while active", default=True,
         description="Draw a thin frame around the 3D view while Globe Navigation is on")

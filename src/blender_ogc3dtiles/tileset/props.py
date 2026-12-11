@@ -58,6 +58,49 @@ def _on_global_sse(self, context):
         pass
 
 
+# ── per-machine settings: in the add-on preferences, read and written through the scene ──
+# Concurrent Requests, the caches and the build budgets depend on the computer, not on the scene:
+# they live in the add-on preferences (addon_prefs, "Performance" and "Cache"). The scene keeps a
+# property of the same name whose get / set go to the preferences, so every ``props.<name>`` keeps
+# working; a value an older .blend stored stays in it, unused. Outside Blender (tests) the get
+# returns the default.
+PREF_BACKED = ("max_concurrent_requests", "native_cache_mb", "use_disk_cache", "imports_per_tick",
+               "nav_build_ms", "gather_ms", "idle_batches", "max_elements_m", "tile_shaders",
+               "max_loaded_tiles")
+
+
+def _prefs():
+    try:
+        from ..addon_prefs import _get_prefs
+        return _get_prefs(bpy.context)
+    except Exception:          # noqa: BLE001 — preferences not registered (tests)
+        return None
+
+
+def _pref_backed(name: str, default, items=None):
+    """get / set of a scene property whose value lives in the add-on preferences. ``items``: an
+    EnumProperty's identifiers, whose get / set take an index."""
+    def get(self):
+        prefs = _prefs()
+        value = getattr(prefs, name, default) if prefs is not None else default
+        return items.index(value) if items is not None and value in items else value
+
+    def put(self, value):
+        prefs = _prefs()
+        if prefs is not None:
+            setattr(prefs, name, items[value] if items is not None else value)
+    return {"get": get, "set": put}
+
+
+TILE_SHADERS = [
+    ("ALWAYS", "Instant switches", "In every tile when it loads, doing nothing until a box is ticked. "
+                                   "Ticking a box is immediate; tiles cost a little more to draw"),
+    ("ON_USE", "Lighter tiles", "Only when a box is ticked. Tiles draw at their fastest; ticking or "
+                                "unticking a box on many loaded tiles freezes the viewport for a "
+                                "few seconds"),
+]
+
+
 def _on_concurrent_requests(self, context):
     try:
         from ..ui import _state
@@ -387,18 +430,107 @@ def _on_origin_edit(self, context):
     on_origin_edit(self, context)
 
 
+def _on_use_scene_georef(self, context):
+    from .. import scene_georef
+    scene_georef.on_toggle(self.id_data)
+
+
 def _on_origin_text(self, context):
-    from .origin import parse_origin_text, set_origin
+    from .origin import OriginTextError, read_origin_text, read_projected_text
     if not self.origin_text:
         self.origin_text_status = ""
         return
-    lla = parse_origin_text(self.origin_text)
-    if lla is None:
-        self.origin_text_status = "Expected: latitude, longitude[, height]"
+    proj, crs = entry_projection(self)
+    try:
+        if proj is not None:
+            from .. import scene_georef
+            from .georef import GeorefError
+            e, n, h = read_projected_text(self.origin_text)
+            try:
+                lat, lon = scene_georef.from_crs(proj, e, n)
+            except GeorefError as err:
+                raise OriginTextError(str(err)) from err
+            lla = (lat, lon, h)
+        else:
+            lla = read_origin_text(self.origin_text)
+    except OriginTextError as err:
+        self.origin_text_status = f"Not set: {err}"
         return
-    set_origin(self, *lla)
-    self.origin_valid = True
-    self.origin_text_status = f"Origin set: {lla[0]:.8f}, {lla[1]:.8f}, {lla[2]:.3f} m"
+    from ..origin_change import enter_origin
+    self.origin_text_status = enter_origin(self, lla)
+
+
+# ── Location: one choice over origin_mode and use_scene_georef, and the CRS it is shown / entered
+# in ──────────
+LOCATION_CHOICES = [
+    ("GEOREF", "Use Scene Georeference",
+     "The scene's georeference (its SRID, crs x and crs y, or the anchor point of the scene's "
+     "project): the origin follows it, and with a CRS each tileset is fitted to its map "
+     "projection. Nothing is written to it while it is followed", 0),
+    ("AUTO", "Centre on First Tileset",
+     "Centre on the first tileset; later starts keep the origin when the new tileset is within "
+     "'Reuse within' of it", 1),
+    ("SEARCH", "Search for a Place",
+     "Find a place by name (Photon, OpenStreetMap) and put the origin on the ground there; until "
+     "one is picked, centres on the first tileset", 2),
+    ("CUSTOM", "Enter Coordinates",
+     "Type or paste the origin: latitude, longitude[, height], or easting, northing in a "
+     "projected CRS", 3),
+    # 4 was "Keep Current Origin" (gone: Enter Coordinates does the same, its fields hold it)
+    ("DATASET", "Origin at a Dataset",
+     "The centre of a dataset of a tileset of tilesets, picked by the name of its Empty; until "
+     "one is picked, centres on the first tileset", 5),
+]
+_CHOICE_ID = {v: k for k, _n, _d, v in LOCATION_CHOICES}
+_MODE_VALUE = {k: v for k, _n, _d, v in LOCATION_CHOICES if k != "GEOREF"}
+
+
+def georef_found(props) -> bool:
+    from .. import scene_georef
+    return scene_georef.detect(props.id_data) is not None
+
+
+def _get_location_choice(self):
+    if self.use_scene_georef and georef_found(self):
+        return 0
+    return _MODE_VALUE.get(self.origin_mode, 1)
+
+
+def _set_location_choice(self, value):
+    ident = _CHOICE_ID.get(value, "AUTO")
+    found = georef_found(self)
+    if ident == "GEOREF":
+        if found and not self.use_scene_georef:
+            self.use_scene_georef = True
+        return
+    if found and self.use_scene_georef:
+        self.use_scene_georef = False
+    self.origin_mode = ident
+
+
+CRS_CHOICES = [
+    ("SCENE", "Scene CRS", "The scene's projected CRS (its SRID, or the CRS of the scene's "
+     "project); latitude / longitude when it has none"),
+    ("LATLON", "Latitude / Longitude", "WGS84 degrees"),
+    ("EPSG", "Other CRS", "A projected CRS typed as an EPSG code"),
+]
+
+
+def _crs_of(props, which: str) -> str:
+    from .. import scene_georef
+    if which == "SCENE":
+        return scene_georef.scene_crs(props.id_data)
+    if which == "EPSG":
+        return props.origin_epsg.strip()
+    return ""
+
+
+def entry_projection(props):
+    """(Projection or None, CRS text) of Coordinates In: None means latitude / longitude."""
+    from .. import scene_georef
+    crs = _crs_of(props, props.origin_entry_in)
+    proj, _why = scene_georef.crs_projection(crs) if crs else (None, "")
+    return proj, crs
 
 
 class ScatterClassItem(PropertyGroup):
@@ -440,8 +572,11 @@ class OverlayItem(PropertyGroup):
     kind: EnumProperty(name="Type", items=OVERLAY_KINDS, default="URL", update=_on_overlay_edit)
     url: StringProperty(name="URL", description="Service URL / template / TMS root / WMTS "
                         "or WMS endpoint; ion asset id for Cesium ion", default="", update=_on_overlay_edit)
-    key: StringProperty(name="Key / token", description="API key or access token",
+    key: StringProperty(name="Token Override",
+                        description="This overlay's own API key or access token, saved in the "
+                                    ".blend. Empty: the one of Preferences > Tokens and Keys",
                         subtype='PASSWORD', default="", update=_on_overlay_edit)
+    show_token: BoolProperty(name="Show", description="Unfold the Token Override", default=False)
     layer: StringProperty(name="Layer", description="WMTS layer / WMS layers / Bing style "
                           "(Aerial, AerialWithLabels, Road) / Google map type (satellite, roadmap)",
                           default="", update=_on_overlay_edit)
@@ -716,8 +851,14 @@ class TilesetItem(PropertyGroup):
     url: StringProperty(name="Tileset URL", description="tileset.json URL or local path", default="",
                         update=_on_item_url)
     ion_asset_id: IntProperty(name="Asset id", description="Cesium ion asset id", default=0, min=0)
-    ion_token: StringProperty(name="Ion Token", description="Cesium ion access token (only sent "
-                              "to Cesium ion)", subtype='PASSWORD', default="")
+    ion_token: StringProperty(name="Token Override",
+                              description="This entry's own Cesium ion token, saved in the "
+                                          ".blend (only sent to Cesium ion). Empty: the one of "
+                                          "Preferences > Tokens and Keys",
+                              subtype='PASSWORD', default="")
+    show_token: BoolProperty(
+        name="Show", default=False,
+        description="Unfold the Overrides: this tileset's own Max SSE and token")
     use_overlays: BoolProperty(
         name="Raster overlays",
         description="Drape raster imagery on this entry (cesium-native backend). Live",
@@ -729,11 +870,11 @@ class TilesetItem(PropertyGroup):
         default=True)
     use_own_sse: BoolProperty(
         name="Override Max SSE", description="Stream this tileset with its own Max SSE instead of the "
-                                             "scene's (LOD / Streaming)",
+                                             "scene's (Max SSE (live), in LOD / Streaming)",
         default=False, update=_on_item_sse)
     max_sse: FloatProperty(name="Max SSE", description="Screen-space error threshold (px) for "
                            "this tileset when 'Override Max SSE' is ticked; lower = finer tiles. Live",
-                           default=8.0, min=1.0, max=512.0, update=_on_item_sse)
+                           default=16.0, min=1.0, max=512.0, update=_on_item_sse)
     uid: StringProperty(default="", options={'HIDDEN'})
     # dataset_empties: {external tileset URL: the 16 numbers of its Empty's own matrix}, as JSON
     dataset_offsets: StringProperty(default="", options={'HIDDEN'})
@@ -749,8 +890,9 @@ class TilesetItem(PropertyGroup):
         name="Also the datasets not loaded yet (beta)",
         description="Beta. In a tileset that only gathers other tilesets, an Empty for every dataset its "
                     "tileset.json lists, before any tile of it is loaded: a sphere of the dataset's size at its "
-                    "centre, named after the dataset. Scene Origin > Dataset then lists them all, so the origin "
-                    "can go to a dataset that is not loaded yet. Footprints need it to show every outline",
+                    "centre, named after the dataset. Scene > Origin > Dataset then lists "
+                    "them all, so the origin can go to a dataset that is not loaded yet. "
+                    "Footprints need it to show every outline",
         default=True, update=_on_dataset_marker_size)
     show_markers: BoolProperty(name="Show", description="Unfold the markers settings", default=False)
     dataset_marker_px: FloatProperty(
@@ -901,8 +1043,9 @@ class TilesSceneProps(PropertyGroup):
     )
 
     cesium_ion_token: StringProperty(
-        name="Cesium Ion Token",
-        description="API token for Cesium Ion assets (leave blank for open tilesets)",
+        name="Cesium ion Token (this file)",
+        description="A Cesium ion token older versions kept in the .blend. Used while "
+                    "Preferences > Tokens and Keys has none; Copy to Preferences moves it there",
         subtype='PASSWORD',
         default="",
     )
@@ -931,6 +1074,25 @@ class TilesSceneProps(PropertyGroup):
                     "above are single precision (up to 0.7 m at longitude 150), this is not",
         default="", update=_on_origin_text)
     origin_text_status: StringProperty(default="", options={'SKIP_SAVE'})
+    # one choice over origin_mode and use_scene_georef, which keep what is saved
+    location_choice: EnumProperty(
+        name="Where Is the Scene",
+        description="Where the scene origin, the point of the Earth at Blender's origin, comes "
+                    "from",
+        items=LOCATION_CHOICES, get=_get_location_choice, set=_set_location_choice)
+    origin_entry_in: EnumProperty(
+        name="Coordinates In", description="What the pasted coordinates are: latitude / longitude, "
+                                           "or "
+                                           "easting / northing in a projected CRS, converted to "
+                                           "latitude / "
+                                           "longitude",
+        items=CRS_CHOICES, default="SCENE")
+    origin_epsg: StringProperty(
+        name="EPSG", description="A projected CRS as an EPSG code (7856, or EPSG:7856), for "
+                                 "Coordinates In. "
+                                 "Needs pyproj (WGS84 UTM and Web Mercator also work without it "
+                                 "when a GIS add-on's own maths is there)",
+        default="")
     origin_mode: EnumProperty(
         name="Origin",
         description="How the scene origin (ENU anchor) is chosen when streaming starts",
@@ -967,13 +1129,21 @@ class TilesSceneProps(PropertyGroup):
         default=10.0, min=0.0, max=20000.0,
     )
     origin_valid: BoolProperty(default=False, options={'HIDDEN'})
+    use_scene_georef: BoolProperty(
+        name="Use Scene Georeference",
+        description="When the scene has a georeference (its SRID, crs x and crs y, or the anchor "
+                    "point of the scene's project), put the scene origin there; with a CRS, fit "
+                    "each tileset's root Empty to that map projection: rotation, scale and offset, "
+                    "so tiles line up with data other tools placed in it. Needs pyproj, or a GIS "
+                    "add-on able to reproject the CRS offline",
+        default=True, update=_on_use_scene_georef)
 
     # --- LOD / traversal ---
     max_screen_space_error: FloatProperty(
         name="Max SSE",
         description="Screen-space error threshold in pixels for every tileset without "
                     "its own (Override Max SSE); lower = finer tiles. Live while streaming",
-        default=8.0, min=1.0, max=512.0,
+        default=16.0, min=1.0, max=512.0,
         update=_on_global_sse,
     )
     max_concurrent_requests: IntProperty(
@@ -982,11 +1152,12 @@ class TilesSceneProps(PropertyGroup):
                     "(download and decoding), live; 20 is its own default. Python backend: "
                     "parallel downloads, applied at the next Start",
         default=20, min=1, max=64, update=_on_concurrent_requests,
+        **_pref_backed("max_concurrent_requests", 20),
     )
     max_loaded_tiles: IntProperty(
         name="Max Loaded Tiles",
         description="Evict least-recently-wanted hidden tiles beyond this count",
-        default=500, min=10, max=5000,
+        default=500, min=10, max=5000, **_pref_backed("max_loaded_tiles", 500),
     )
     load_distance: FloatProperty(
         name="Load Distance (m)",
@@ -1020,7 +1191,7 @@ class TilesSceneProps(PropertyGroup):
                     "a view is instant. Tiles in view are never dropped, even far over the "
                     "limit. Counts cesium-native's own copy in RAM, not Blender's meshes or "
                     "GPU memory. Applies at the next Start",
-        default=512, min=0, soft_max=8192,
+        default=512, min=0, soft_max=8192, **_pref_backed("native_cache_mb", 512),
     )
     detail_falloff: FloatProperty(
         name="Detail Falloff (m)",
@@ -1035,7 +1206,7 @@ class TilesSceneProps(PropertyGroup):
         description="Tiles built per 50 ms tick of the streaming loop (update and draw of the "
                     "viewport): lower keeps the UI smoother while loading, higher fills the view "
                     "faster. Converged renders wait for every tile whatever it is. Live",
-        default=4, min=1, max=16,
+        default=4, min=1, max=16, **_pref_backed("imports_per_tick", 4),
     )
     max_elements_m: FloatProperty(
         name="Max points / vertices (millions)",
@@ -1043,13 +1214,14 @@ class TilesSceneProps(PropertyGroup):
                     "Over it, every tileset is streamed coarser (its SSE is multiplied) until "
                     "the view fits; detail returns when there is room. 0 = no cap. Live",
         default=0.0, min=0.0, soft_max=100.0, step=50, precision=1,
+        **_pref_backed("max_elements_m", 0.0),
     )
     nav_build_ms: FloatProperty(
         name="Build budget while navigating (ms)",
         description="While the view moves (and 0.3 s after), tile building gets this many "
                     "milliseconds per tick instead of the Imports / tick budget, so orbiting "
                     "stays fluid; loading catches up once the view rests. 0 = no change",
-        default=8.0, min=0.0, max=200.0,
+        default=8.0, min=0.0, max=200.0, **_pref_backed("nav_build_ms", 8.0),
     )
     gather_ms: FloatProperty(
         name="Gather tiles for (ms)",
@@ -1060,6 +1232,7 @@ class TilesSceneProps(PropertyGroup):
                     "every step. While the view moves, tiles are gathered for 150 ms whatever this says. "
                     "Renders are not affected",
         default=0.0, min=0.0, max=2000.0, step=1000, precision=0,
+        **_pref_backed("gather_ms", 0.0),
     )
     idle_batches: BoolProperty(
         name="Longer steps while idle",
@@ -1068,7 +1241,7 @@ class TilesSceneProps(PropertyGroup):
                     "the last ones (up to five times the Imports / tick budget): the view fills faster "
                     "and updates about twice a second. A click, the wheel or a key brings the short steps "
                     "back; moving the mouse does not",
-        default=True,
+        default=True, **_pref_backed("idle_batches", True),
     )
     auto_relight: BoolProperty(
         name="Shared shader nodes",
@@ -1416,13 +1589,8 @@ class TilesSceneProps(PropertyGroup):
         description="When the nodes of Color correction and Terrain blending are put in the tile materials. "
                     "Blender goes through a material again each time nodes are added to it: seconds of frozen "
                     "viewport for a thousand tiles. Applies to the tiles that load from now on",
-        items=[
-            ("ALWAYS", "Instant switches", "In every tile when it loads, doing nothing until a box is ticked. "
-                                           "Ticking a box is immediate; tiles cost a little more to draw"),
-            ("ON_USE", "Lighter tiles", "Only when a box is ticked. Tiles draw at their fastest; ticking or "
-                                        "unticking a box on many loaded tiles freezes the viewport for a few seconds"),
-        ],
-        default="ALWAYS",
+        items=TILE_SHADERS,
+        **_pref_backed("tile_shaders", "ALWAYS", [k for k, _n, _d in TILE_SHADERS]),
     )
     view_source: EnumProperty(
         name="Stream for",
@@ -1510,7 +1678,7 @@ class TilesSceneProps(PropertyGroup):
     use_disk_cache: BoolProperty(
         name="Disk cache",
         description="Keep unwrapped GLBs in %LOCALAPPDATA%/blender_ogc3dtiles/cache",
-        default=True,
+        default=True, **_pref_backed("use_disk_cache", True),
     )
 
     # --- Tile bounds (debug overlay, tile_bounds.py) ---

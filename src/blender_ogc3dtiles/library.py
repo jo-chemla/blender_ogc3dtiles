@@ -8,7 +8,7 @@ add-on or its repository. Several files can be listed in the preferences
     {"version": 1,
      "tilesets": [
        {"name": "San Pietro", "kind": "TILESET", "url": "https://...",
-        "ion_asset_id": 0, "ion_token": "", "use_own_sse": false, "max_sse": 8.0,
+        "ion_asset_id": 0, "ion_token": "", "use_own_sse": false, "max_sse": 16.0,
         "use_overlays": false, "group": "Rome", "notes": "", "content": "MESH",
         "overlays": [{"name": "OSM", "kind": "URL", "url": "...", ...}]}
      ],
@@ -94,7 +94,7 @@ BUILTIN_TILESETS = (
      "content": "MESH",
      "notes": "City photomeshes, textured, of 25 towns of Brandenburg, Germany, as one tileset of tilesets. "
               "From far away nothing shows (the root tiles are empty parents): set the origin on a town, e.g. "
-              "Blankenfelde-Mahlow (Search, or Custom 52.3334, 13.4271). "
+              "Blankenfelde-Mahlow (Search for a Place, or Enter Coordinates 52.3334, 13.4271). "
               "Datenlizenz Deutschland, Namensnennung 2.0, credit: GeoBasis-DE/LGB, dl-de/by-2-0. "
               "https://www.govdata.de/dl-de/by-2-0"},
     {"name": "Helsinki photomesh 2024", "kind": "TILESET",
@@ -104,35 +104,41 @@ BUILTIN_TILESETS = (
      "url": _upgraded("https://data.grandlyon.com/files/grandlyon/2023/mesh/tileset.json"), "group": _DEMO,
      "content": "MESH",
      "notes": "City photomesh, textured, of the whole Métropole de Lyon, France, from summer 2023 aerial images "
-              "(5.5 cm pixels). " + _UPGRADE_NOTE + "Set the origin in the city, e.g. Place Bellecour (Search, or "
-              "Custom 45.7578, 4.8320). Licence Ouverte / Etalab 2.0, credit: Métropole de Lyon. "
+              "(5.5 cm pixels). " + _UPGRADE_NOTE + "Set the origin in the city, e.g. "
+              "Place Bellecour (Search for a Place, or Enter Coordinates 45.7578, 4.8320). "
+              "Licence Ouverte / Etalab 2.0, credit: Métropole de Lyon. "
               "https://www.data.gouv.fr/datasets/photomaillage-3d-de-la-metropole-de-lyon"},
     {"name": "Luxembourg photomesh 2020", "kind": "TILESET",
      "url": _upgraded("https://acts3.geoportail.lu/3d-data/3d-tiles/mesh3D/mesh3D_2020_v2/Cesium/tileset.json"),
      "group": _DEMO, "content": "MESH",
      "notes": "National photomesh, textured, of the Grand Duchy of Luxembourg from 2020 aerial images. "
-              + _UPGRADE_NOTE + "Set the origin on a town, e.g. Place Guillaume II in Luxembourg City (Search, "
-              "or Custom 49.6116, 6.1319). CC0 1.0, credit: Administration du cadastre et de la topographie "
+              + _UPGRADE_NOTE + "Set the origin on a town, e.g. Place Guillaume II in "
+              "Luxembourg City "
+              "(Search for a Place, or Enter Coordinates 49.6116, 6.1319). CC0 1.0, credit: "
+              "Administration du cadastre et de la topographie "
               "(ACT). https://data.public.lu/fr/datasets/maquette-3d-du-grand-duche-de-luxembourg/"},
     {"name": "Lille photomesh 2020 (MEL)", "kind": "TILESET",
      "url": "https://webimaging.lillemetropole.fr/externe/maillage/2020_mel_5cm/tileset.json", "group": _DEMO,
      "content": "MESH",
      "notes": "City photomesh, textured, of the Métropole Européenne de Lille, France, from spring 2020 aerial "
-              "images (5 cm pixels). Set the origin in the city, e.g. the Grand-Place (Search, or Custom 50.6372, "
-              "3.0633). Licence Ouverte / Etalab 2.0, credit: Métropole Européenne de Lille. "
+              "images (5 cm pixels). Set the origin in the city, e.g. the Grand-Place "
+              "(Search for a Place, or Enter Coordinates 50.6372, 3.0633). "
+              "Licence Ouverte / Etalab 2.0, credit: Métropole Européenne de Lille. "
               "https://www.data.gouv.fr/datasets/maquette-3d-2020-mel-1"},
     {"name": "Lille photomesh 2016 (MEL)", "kind": "TILESET",
      "url": _upgraded("https://webimaging.lillemetropole.fr/externe/maillage/2016_mel_10cm/3dtiles/tileset.json"),
      "group": _DEMO, "content": "MESH",
      "notes": "City photomesh, textured, of the Métropole Européenne de Lille, France, from 2016 aerial images "
-              "(10 cm pixels). " + _UPGRADE_NOTE + "Set the origin in the city, e.g. the Grand-Place (Search, "
-              "or Custom 50.6372, 3.0633). Licence Ouverte / Etalab 2.0, credit: Métropole Européenne de Lille. "
+              "(10 cm pixels). " + _UPGRADE_NOTE + "Set the origin in the city, e.g. the "
+              "Grand-Place "
+              "(Search for a Place, or Enter Coordinates 50.6372, 3.0633). "
+              "Licence Ouverte / Etalab 2.0, credit: Métropole Européenne de Lille. "
               "https://www.data.gouv.fr/datasets/maquette-3d-mel-2016-1"},
     {"name": "Spain urban cores, PNOA 3D (IGN)", "kind": "TILESET",
      "url": "https://servicios3d.idee.es/pnoa-ma/json/tileset.json", "group": _DEMO, "content": "MESH",
      "notes": "Large-area textured mesh: the true orthophoto in 3D of Spain's urban cores. From far away nothing "
-              "shows (the root tiles are empty parents): set the origin on a town, e.g. Almería (Search, or Custom "
-              "36.8388, -2.4611). CC BY 4.0, "
+              "shows (the root tiles are empty parents): set the origin on a town, e.g. Almería "
+              "(Search for a Place, or Enter Coordinates 36.8388, -2.4611). CC BY 4.0, "
               "credit: CC-BY 4.0 ign.es. https://www.ign.es/web/politica-datos"},
     {"name": "3D BAG buildings LoD2.2, Netherlands", "kind": "TILESET",
      "url": "https://data.3dbag.nl/v20250903/cesium3dtiles/lod22/tileset.json", "group": _DEMO, "content": "MESH",
@@ -173,8 +179,9 @@ BUILTIN_TILESETS = (
     {"name": "Google Photorealistic 3D Tiles (your key)", "kind": "TILESET",
      "url": "https://tile.googleapis.com/v1/3dtiles/root.json?key=" + API_KEY_PLACEHOLDER, "group": _DEMO,
      "content": "MESH",
-     "notes": "Google's photorealistic mesh of the world. Needs your own Map Tiles API key: replace YOUR_API_KEY in "
-              "the URL with it (Google Cloud console, Map Tiles API enabled). Not open data: Google's terms apply, "
+     "notes": "Google's photorealistic mesh of the world. Needs your own Map Tiles API key (Google "
+              "Cloud console, Map Tiles API enabled): set it in Preferences > Tokens and Keys, or "
+              "replace YOUR_API_KEY in the URL with it. Not open data: Google's terms apply, "
               "including the on-screen attribution. https://developers.google.com/maps/documentation/tile/policies"},
     {"name": "3dtiled open data, city meshes", "kind": "AGGREGATE", "url": "opendata",
      "agg_params": "nest=geodetic", "group": "3dtiled aggregate sets", "content": "MESH",
@@ -398,7 +405,7 @@ def entry_from_item(item) -> dict:
 def placeholder_error(url: str) -> str:
     """The message Start reports for a URL that still holds the API key placeholder, else ""."""
     if API_KEY_PLACEHOLDER in (url or ""):
-        return f"Replace {API_KEY_PLACEHOLDER} in the URL with your Map Tiles API key"
+        return "No Google key: Preferences > Tokens and Keys"
     return ""
 
 
