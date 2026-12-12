@@ -103,7 +103,9 @@ shows its samples there:
 then `3D Tiles · 120 tiles · 2 tilesets` once nothing is pending. *Loading* counts the tiles built and those
 still queued or downloading; *Cache* is cesium-native's tile data in memory against the *cesium-native cache*
 size the tilesets run with (the Python backend has no such figure). The text goes with the viewport's
-overlays or its *Text Info* overlay, as Blender's own. The sidebar's status is unchanged.
+overlays or its *Text Info* overlay, as Blender's own, and *Streaming progress in the viewport* in the add-on
+preferences turns it off. If Blender's own rows cannot be counted, the text is drawn two lines under the top
+of the view. The sidebar's status is unchanged.
 
 ## Concurrent Requests and Viewport Performance: how fast
 

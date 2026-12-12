@@ -224,6 +224,12 @@ class OGC3DTilesPreferences(AddonPreferences):
         description="Relight sliders in the Nodes: Material panel, gold transfer included. Off, the "
                     "shared 'OGC3D Relight' node group is the place to edit them",
         default=False)
+    viewport_status: BoolProperty(
+        name="Streaming progress in the viewport",
+        description="While tiles stream, show the loaded and queued tiles and the cesium-native cache in the "
+                    "3D viewport's top-left corner, under Blender's own text (it hides with the Text Info "
+                    "overlay too)",
+        default=True)
     direct_mesh: BoolProperty(
         name="Direct mesh (numpy, both backends)",
         description="Build Blender meshes from numpy arrays instead of re-importing a GLB "
@@ -351,6 +357,8 @@ class OGC3DTilesPreferences(AddonPreferences):
         col.prop(self, "geoid_url", text="Geoid Grid")
         boxp.prop(self, "aggregate_server", text="3dtiled Server")
         boxp.prop(self, "aggregate_fallback", text="Fallback Server")
+
+        layout.prop(self, "viewport_status")
 
         # ── Beta features ──────────────────────────────────────────────────────
         boxb = layout.box()

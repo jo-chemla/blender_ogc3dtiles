@@ -176,6 +176,13 @@ def text_origin(context, area, region, space) -> tuple:
     return x, y, step
 
 
+def fixed_origin(region, sf: float, points: float) -> tuple:
+    """(x, y, step) when Blender's own rows cannot be counted: two lines under the region's top,
+    where the view name and the object info are by default."""
+    step = int(points * sf * 1.6)
+    return int(10 * sf), int(region.height - 2 * step - 4 * sf), step
+
+
 def _colors(context, space) -> tuple:
     """(text, outline) as ED_view3d_text_colors_get."""
     theme = context.preferences.themes[0]
@@ -214,12 +221,18 @@ def _draw():
             return
         if not context.scene.ogc3dtiles.is_streaming:
             return
+        from ..io import addon_pref  # noqa: PLC0415
+        if not addon_pref("viewport_status", True):
+            return
         windows = [r for r in area.regions if r.type == "WINDOW"]
         if len(windows) > 1 and region != min(windows, key=lambda r: (r.x, -r.y)):
             return  # quad view: the top-left one only, as Blender's text
         import blf  # noqa: PLC0415
         sf, points, _wu, _lh = _scale(context)
-        x, y, step = text_origin(context, area, region, space)
+        try:
+            x, y, step = text_origin(context, area, region, space)
+        except Exception:  # noqa: BLE001 — a setting this Blender no longer has: a fixed place
+            x, y, step = fixed_origin(region, sf, points)
         text, outline = _colors(context, space)
         font = 0
         blf.size(font, points * sf)

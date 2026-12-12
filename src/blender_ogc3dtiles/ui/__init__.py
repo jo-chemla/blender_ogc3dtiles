@@ -1229,6 +1229,13 @@ def _start_stream(scene, props, st, choice, cache) -> None:
     st["name"] = label
     sub = _coll_name(label)
     st["coll"] = ensure_collection(scene, sub).name
+    if st["key"] in _EYE_CLOSED:                     # its eye was closed when its collection went: closed again
+        try:
+            lc = _layer_collection(bpy.context.view_layer.layer_collection, st["coll"])
+            if lc is not None:
+                lc.hide_viewport = True
+        except Exception:                            # noqa: BLE001
+            pass
     st["root_obj"] = ensure_root_empty(scene, _root_name(label), sub).name
     from ..image_plane import PLANE_PROP
     root = bpy.data.objects.get(st["root_obj"])
@@ -1327,6 +1334,9 @@ def _dataset_markers(scene, props, st) -> None:
             dataset_empties.remove_markers(st)
     except Exception as e:                           # noqa: BLE001
         print(f"[3DTiles] dataset markers: {e}")
+
+
+_EYE_CLOSED: set = set()    # keys of the tilesets whose eye was closed when their collection was removed
 
 
 def _stream_hidden(st) -> bool:
@@ -1742,6 +1752,12 @@ def _teardown_stream(st, remove_objects: bool):
         from .. import clip_nodes
         clip_nodes.forget_groups(st["key"])
         coll = bpy.data.collections.get(st.get("coll") or "")
+        if coll is not None:                         # a restart (Start, a place picked) makes a new collection:
+            try:                                     # the list's eye is remembered for it
+                lc = _layer_collection(bpy.context.view_layer.layer_collection, coll.name)
+                (_EYE_CLOSED.add if lc is not None and lc.hide_viewport else _EYE_CLOSED.discard)(st["key"])
+            except Exception:                        # noqa: BLE001
+                pass
         dataset_empties.drop_empty_collections(coll)
         if coll is not None and not coll.objects and not coll.children:
             bpy.data.collections.remove(coll)

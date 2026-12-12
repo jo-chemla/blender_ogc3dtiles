@@ -45,3 +45,10 @@ def test_update_keeps_the_text_and_redraws_only_when_it_changes(monkeypatch):
     assert len(calls) == 1
     vs.clear()
     assert vs._text == [] and len(calls) == 2
+
+
+def test_fixed_origin_is_two_lines_under_the_top():
+    class _Region:
+        height = 1000
+    x, y, step = vs.fixed_origin(_Region(), 1.0, 11.0)
+    assert step == 17 and y == 1000 - 2 * 17 - 4 and x == 10

@@ -8,6 +8,17 @@ main branch and not in a release zip yet.
 
 ## Unreleased
 
+- **Streaming progress in the viewport** (Ben Dyson's
+  [pull request 10](https://github.com/jo-chemla/blender_ogc3dtiles/pull/10)). While tiles stream, the 3D
+  viewport's top-left corner says `3D Tiles · Loading 38 / 120 tiles · 2 tilesets`, then `120 tiles`, under
+  Blender's own text as Cycles shows its samples, with a second line for cesium-native's tile cache
+  (`Cache 312 / 1024 MB`). It hides with the viewport's overlays or *Text Info*, and *Streaming progress in
+  the viewport* in the add-on preferences turns it off (on by default). Measured on Blender 5.3 over
+  Helsinki: making the text takes 0.02 ms per streaming step, placing it 0.03 ms per redraw. See
+  [LOD streaming](/features/lod-streaming#progress-in-the-viewport).
+- **A tileset's closed eye stays closed over a restart.** Picking a place, moving the origin or Stop then
+  Start made a new collection for each tileset, so every hidden tileset was shown and streamed again. The
+  eye of the list is now remembered for the session.
 - **Library: Iconem's public projects.** A new entry under *3dtiled aggregate sets*, *3dtiled Iconem public
   projects* (set `iconem-public`): the heritage sites scanned by Iconem whose projects are public on
   app.iconem.com, 99 datasets in 24 projects on 9 December 2026 (Leptis Magna, Sudan, Iraqi Kurdistan,
