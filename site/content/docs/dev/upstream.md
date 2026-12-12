@@ -205,6 +205,48 @@ No existing report found for this. #98501 and #97375 were regressions of node ed
 
 </details>
 
+## Pull requests received
+
+Four pull requests by Ben Dyson on [jo-chemla/blender_ogc3dtiles](https://github.com/jo-chemla/blender_ogc3dtiles/pulls), opened 2026-12-10 after [issue 6](https://github.com/jo-chemla/blender_ogc3dtiles/issues/6). Read 2026-12-12.
+
+| Pull request | State |
+|---|---|
+| [#9](https://github.com/jo-chemla/blender_ogc3dtiles/pull/9), requests on threads of their own and Concurrent Requests 64 | Not merged as Python: the pool is to be built in the binding (a C++ accessor), with his version as the reference. [Answered 2026-12-12](https://github.com/jo-chemla/blender_ogc3dtiles/pull/9#issuecomment-7652366525) |
+| [#10](https://github.com/jo-chemla/blender_ogc3dtiles/pull/10), streaming progress in the viewport | Merged 2026-12-12, with a preference to turn it off and a fixed place as a fallback; in 0.6.12 |
+| [#11](https://github.com/jo-chemla/blender_ogc3dtiles/pull/11), BlenderGIS GeoScene | Parked: too complex for now. Reply drafted below, not posted |
+| [#12](https://github.com/jo-chemla/blender_ogc3dtiles/pull/12), sidebar reorganised | Not to be merged, nothing taken from it. Reply drafted below, not posted |
+
+### Reply on pull request 11 (GeoScene), not posted
+
+````md
+Read it through. The fit and its tests are solid: `tileset/georef.py` with no bpy, and the error table.
+
+**Why I'm parking it for now**
+- 3,300 lines over the origin code, with confirmation dialogs, a pending origin and a reference written by itself: more than I can review and keep working at the moment.
+- It also changes what Globe Navigation and Origin at 3D Cursor may do.
+
+**If you want to shrink it**
+- Only follow the keys when `SRID`, `crs x`, `crs y` are there, behind *Use Scene Georeference*; plain ENU otherwise, nothing written.
+
+No date on my side, I'd rather say so than leave it open without an answer.
+
+*Drafted with the help of Claude.*
+````
+
+### Reply on pull request 12 (sidebar), not posted
+
+````md
+A lot of care in this, and the before/after screens help. I won't merge it though.
+
+**Why**
+- 50 files and most of `ui/__init__.py` rewritten: I can't review it against the work going on in the same panels, and it carries #11.
+- Several behaviour changes ride along: Max SSE 8 → 16, settings moved to Preferences, older files' values ignored.
+
+I'll close it, with thanks for the work that went into it!
+
+*Drafted with the help of Claude.*
+````
+
 ## Still open, opened by us
 
 <details open>

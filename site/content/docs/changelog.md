@@ -8,6 +8,8 @@ main branch and not in a release zip yet.
 
 ## Unreleased
 
+## 0.6.12 (2026-12-12)
+
 - **Streaming progress in the viewport** (Ben Dyson's
   [pull request 10](https://github.com/jo-chemla/blender_ogc3dtiles/pull/10)). While tiles stream, the 3D
   viewport's top-left corner says `3D Tiles · Loading 38 / 120 tiles · 2 tilesets`, then `120 tiles`, under
