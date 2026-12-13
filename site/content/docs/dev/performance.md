@@ -1076,8 +1076,26 @@ cache, the time for each view to be complete:
 
 With a slow server it does fill a view sooner, now that Blender's side is quicker: 16 s instead of 22 at the same
 setting, and instead of 27 to 30 with today's defaults. It needs *Concurrent Requests* raised: at 20 it changes
-nothing, here or on a fast server (over Rome, 4,920 tiles built in 120 s with it against 4,917 without). The port is in the code, off (`native_backend.NETWORK_THREADS`); it
-is Ben's idea and design.
+nothing, here or on a fast server (over Rome, 4,920 tiles built in 120 s with it against 4,917 without). It is
+Ben's idea and design, and is on (`native_backend.NETWORK_THREADS`), with its pool following *Concurrent
+Requests*.
+
+The same comparison with the whole accessor (its pool sized from *Concurrent Requests*, two threads handing
+the answers back) on a synthetic Google-like city (1,777 requests in two views, 863 and 710 tiles shown, Max
+SSE 16), each request answered 300 ms after it came, no HTTP cache, Blender 5.3 on
+Linux in a 1920 x 1080 window redrawn every 16 ms. Medians of three interleaved runs (ranges in brackets);
+the first view's time includes the 4 s before its first tile request:
+
+| | Requests in flight | First view (1500 m) | Second view (600 m) | Frame p99, first / second |
+|---|---|---|---|---|
+| Default: *Concurrent Requests* 20 | 16 | 28.9 s (28.2–29.4) | 10.6 s (10.6–10.8) | 67 / 87 ms |
+| Requests on their own threads, 20 | 20 | 26.1 s (26.0–26.3) | 10.4 s (10.1–10.4) | 75 / 90 ms |
+| *Concurrent Requests* 64, default accessor | 16 | 26.8 s (26.7–26.9) | 9.8 s (9.8–9.9) | 76 / 87 ms |
+| *Concurrent Requests* 64, requests on their own threads | 64 | 9.0 s (8.8–9.0) | 3.3 s (3.2–3.3) | 106 / 125 ms |
+
+Frames take longer at the 99th percentile because three times as many tiles arrive per second; the median
+frame goes from 10–11 ms to 14 ms in the first view and stays at 16–17 ms in the second. The main thread
+spends less in all: 6.4 s instead of 14.8 s over the first view, as Blender redraws for 9 s instead of 27.
 
 ### Tried, did not help
 
