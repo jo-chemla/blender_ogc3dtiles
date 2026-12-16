@@ -460,9 +460,12 @@ class OGC3DTilesPreferences(AddonPreferences):
         col.prop(self, "decoded_textures", text="Decoded textures (more memory)")
         col.separator()
         col.prop(self, "max_loaded_tiles", text="Max Tiles / tileset (Python backend)")
+        col.separator()
+        col.prop(self, "viewport_status")
         sub = boxf.row()
         sub.active = False
-        sub.label(text="For this computer, every file. Max SSE and Stream for stay in the scene")
+        sub.label(text="For this computer, every file. "
+                       "Max SSE, Preload Margin and Stream for stay in the scene")
 
         # ── Cache / library ───────────────────────────────────────────────────
         boxc = layout.box()
@@ -502,8 +505,6 @@ class OGC3DTilesPreferences(AddonPreferences):
         col.prop(self, "geoid_url", text="Geoid Grid")
         boxp.prop(self, "aggregate_server", text="3dtiled Server")
         boxp.prop(self, "aggregate_fallback", text="Fallback Server")
-
-        layout.prop(self, "viewport_status")
 
         # ── Beta features ──────────────────────────────────────────────────────
         boxb = layout.box()

@@ -22,7 +22,8 @@ colour, with its legend), and the Statistics table.
 | **3D Tiles** | The tileset list with + / − and the library button (each entry with its own counts, *visible/loaded/queued*; *Copy 3D Tiles Setup* and *Paste 3D Tiles Setup* are in Blender's Edit menu), then the selected tileset's Type, address and *Match Height to Terrain*, and the folds **Overrides** (its own *Tileset Max SSE* and, for an ion or Google entry, its *Token Override*; the header counts those in use, *Overrides (1)*), *Clipping*, *Markers* (a tileset of tilesets) and *Terrain Blending (beta)*. A fold with a checkbox in its header is something to switch on; a click on its name folds it. Under a line, *All tilesets*: three folds for every tileset at once, shown even with no tileset. **Geometry**: shared geometry nodes, demo graphs, relation lines, and a folded *Point Clouds* section (point display, radius, adaptive size). **Shading**: shared shader nodes, the looks (Lit, Shadeless, X-ray), back-face handling, a button that opens a tile's own material. **Metadata**: read feature metadata, colour tiles by a property, elevation, tile or tileset, voxel display. |
 | **Raster Overlays** | Built like 3D Tiles, for the tileset selected there (shown once one is): *Drape on* followed by the tileset's name switches its overlays on, then *Opacity (all)* and *Raster detail px*, the overlay list with + / − and the library button, the selected overlay's settings, and the *Color Correction* fold, which grades the whole tileset. |
 | **Render** | Stream for the viewport or the scene camera, converged animation, and a folded *Compositing* section: beauty compositor nodes with their sliders, the atmosphere preset. |
-| **LOD / Streaming** | *Max SSE (live)* first, the only Max SSE of the sidebar, then *Stream for*, tile bounds, a folded *Pure Python Backend* section (with that backend only), and a folded *Statistics* section: a table with a row per tileset, the total first, in two blocks: the tiles shown (eye), loaded (tick) and queued (hourglass); then, under a double rule, the vertices (points included), triangles, textures and their megapixels (Mpx) of the tiles shown (counted only while it is open, once a second, from the tiles' own meshes, so discs, splats and scattered objects are not in it; an overlay image shared by many tiles counts once). **Performance and Cache…** opens the add-on preferences, where the settings of the computer are. |
+| **Photo Cameras (beta)** | Closed at first: the photos of an Iconem scene or a COLMAP model as cameras where they were taken, and *Look Through Photo*. See [Photo cameras](/features/beta#photo-cameras). |
+| **LOD / Streaming** | *Max SSE (live)* first, the only Max SSE of the sidebar, and *Preload Margin* under it, then *Stream for*, tile bounds, a folded *Pure Python Backend* section (with that backend only), and a folded *Statistics* section: a table with a row per tileset, the total first, in two blocks: the tiles shown (eye), loaded (tick) and queued (hourglass); then, under a double rule, the vertices (points included), triangles, textures and their megapixels (Mpx) of the tiles shown (counted only while it is open, once a second, from the tiles' own meshes, so discs, splats and scattered objects are not in it; an overlay image shared by many tiles counts once). **Performance and Cache…** opens the add-on preferences, where the settings of the computer are. |
 
 The backend (cesium-native or pure Python) is chosen in the add-on preferences, in the folded *Developer*
 section.
@@ -34,10 +35,11 @@ Defaults: Max SSE 16 px, 20 concurrent requests, 4 imports per tick.
 What depends on the computer rather than on the scene is in the add-on preferences, the same for every
 file: *Preferences > Add-ons > OGC 3D Tiles > Performance* holds Concurrent Requests, cesium-native cache
 MB, Imports / tick, Build ms while navigating, Gather tiles for ms, Longer steps while idle, **Max points /
-vertices (M, beta)**, Tile materials, Tile materials from a template, Decoded textures and, for the pure
-Python backend, Max Tiles / tileset; *Cache, local tilesets, library* holds Disk cache and its bin. The
-scene keeps Max SSE, Stream for, the tile bounds and the pure Python backend's foveation, detail falloff
-and max distance, which choose what is shown. See [LOD / Streaming](/features/lod-streaming).
+vertices (M, beta)**, Tile materials, Tile materials from a template, Decoded textures, Max Tiles / tileset
+(pure Python backend) and *Streaming progress in the viewport*; *Cache, local tilesets, library* holds Disk
+cache and its bin. The scene keeps Max SSE, Preload Margin, Stream for, the tile bounds and the pure Python
+backend's foveation, detail falloff and max distance, which choose what is shown. See
+[LOD / Streaming](/features/lod-streaming).
 
 **Max points / vertices (M, beta)** caps what is shown, all tilesets together. Over the cap every
 tileset is streamed coarser (its SSE is multiplied, and LOD / Streaming shows by how much) until the view

@@ -3946,7 +3946,7 @@ def _draw_clipping(b, it, st, props) -> None:
 class OGC3D_PT_LodPanel(_OGC3DSidebar, Panel):
     bl_label = "LOD / Streaming"
     bl_idname = "OGC3D_PT_lod"
-    bl_order = 5                        # last: set once, then rarely changed
+    bl_order = 9                        # last, after Photo Cameras (8): set once, then rarely changed
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw_header(self, context):

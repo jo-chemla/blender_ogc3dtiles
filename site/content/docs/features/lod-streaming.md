@@ -4,7 +4,8 @@ description: "How fine the tiles are, how fast they come in, and which camera de
 ---
 
 The **LOD / Streaming** panel, last in the sidebar, decides which view the tiles are selected for, and
-shows the tile bounds and the statistics. How detailed they get is *Max SSE (live)*, at the top of the panel.
+shows the tile bounds and the statistics. How detailed they get is *Max SSE (live)*, at the top of the panel,
+with *Preload Margin* under it.
 How fast they are brought into Blender depends on the
 computer more than on the scene: those settings are in the add-on preferences (*Preferences > Add-ons >
 OGC 3D Tiles > Performance*, and *Cache* for the disk cache), the same for every file. The panel's
@@ -96,6 +97,13 @@ under it is fine enough and stays.
 - To see the levels on screen, colour the tiles by *Tile*, then *Level* or *Error*, in
   [Nodes: Metadata](/features/nodes-metadata#colour-by-level-of-detail).
 
+## Preload Margin: the tiles around the frame
+
+**Preload Margin** (0 by default), under *Max SSE (live)*: the tile selection sees a frame this much wider and
+taller, at the same detail, so the tiles around the frame are loaded before the view turns or pans a little.
+10 % loads a fifth more tiles. It is kept in the scene, like Max SSE. cesium-native backend, not for panoramic
+cameras.
+
 ## Progress in the viewport
 
 While tiles stream, the 3D viewport says so in its top-left corner, under Blender's own text, as Cycles
@@ -110,8 +118,8 @@ then `3D Tiles · 120 tiles · 2 tilesets` once nothing is pending. *Loading* co
 still queued or downloading; *Cache* is cesium-native's tile data in memory against the *cesium-native cache*
 size the tilesets run with (the Python backend has no such figure). The text goes with the viewport's
 overlays or its *Text Info* overlay, as Blender's own, and *Streaming progress in the viewport* in the add-on
-preferences turns it off. If Blender's own rows cannot be counted, the text is drawn two lines under the top
-of the view. The sidebar's status is unchanged.
+preferences (*Performance*) turns it off. If Blender's own rows cannot be counted, the text is drawn two lines
+under the top of the view. The sidebar's status is unchanged.
 
 ## Performance: how fast
 
@@ -124,9 +132,6 @@ by an older version keeps the values it had in its scene, unused.
   at the next Start. Lower it if a server refuses requests. Raising it helps with a server that is slow to
   answer each request; on Google 3D Tiles, Cesium ion and a photomesh on a fast host, 64 was not faster than
   20 ([Performance](/dev/performance#requests-on-a-pool-in-the-binding-and-concurrent-requests-at-64)).
-- **Preload Margin** (0 by default): the tile selection sees a frame this much wider and taller, at the
-  same detail, so the tiles around the frame are loaded before the view turns or pans a little. 10 % loads a
-  fifth more tiles. cesium-native backend, not for panoramic cameras.
 
 What costs what, with figures, is on the [Performance](/dev/performance) page.
 
