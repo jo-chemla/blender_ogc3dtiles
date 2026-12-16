@@ -10,7 +10,8 @@ do. It needs the cesium-native backend.
 
 ## Add one
 
-1. Select a tileset and tick **Raster overlays** in its box.
+1. Select a tileset in **3D Tiles**, open the **Raster Overlays** panel under it, and
+   tick *Drape on* followed by the tileset's name.
 2. Press the **bookmark button** under + / - and pick a preset (type a few letters to narrow the list down),
    or press **+** and fill in a source.
 
@@ -25,7 +26,7 @@ do. It needs the cesium-native backend.
 | IGN orthophotos, France (WMTS or WMS) | none |
 | Natural Earth II (TMS), Cesium's low-resolution world, levels 0 to 2 | none |
 | Venice 1729, Allmaps (XYZ), the map of the Image Plane below | none |
-| Google Map Tiles, Bing Maps | yours, kept in a [library file](/features/libraries-and-local-files) |
+| Google Map Tiles, Bing Maps | yours, in [Preferences > Tokens and Keys](/guide/installation#tokens-and-keys), or the overlay's own *Token Override* |
 
 Your own sources: a URL template with `{z}/{x}/{y}`, TMS, WMTS, WMS, a Cesium ion imagery asset, Bing
 Maps, Google Map Tiles. A template pasted from a browser, with `%7Bz%7D` for `{z}`, works as it is. A
@@ -71,7 +72,7 @@ map at level 14 gives a terrain tile 200 m wide an image of about 32 x 47 pixels
 Scatter on colours is a beta feature: tick **Scatter on colours** under *Beta features* in the add-on
 preferences to show it.
 
-An overlay can serve as a mask: tick **Scatter on colours (mask)**, the folded section at the bottom of its box
+An overlay can serve as a mask: tick **Scatter on colours (mask)**, the folded section under the overlay's settings
 (unticked by default), and every tile that gets the overlay also gets objects where the overlay shows the colour of a class. Trees on the forest class of a
 land-cover map, low shrubs on its rangeland, for instance. Tiles streamed later are scattered too, and a finer
 image of the overlay replaces the coarser one on each tile.
@@ -167,7 +168,7 @@ When there is no 3D Tiles content where you look, add a tileset entry of another
   [swisstopo's](https://3d.geo.admin.ch/ch.swisstopo.terrain.3d/v1/layer.json). For Cesium World
   Terrain, use a Cesium ion entry.
 
-Both cover the whole world, so give the scene an origin first: *Custom*, or *Search place*, in
+Both cover the whole world, so give the scene an origin first: *Coordinates* or *Place* in
 [Scene origin](/features/scene-origin).
 
 ### A terrain server on your own machine
@@ -176,7 +177,7 @@ Any server that answers with a `layer.json` works, one on your own machine inclu
 service of the [3D Tiled](https://github.com/Iconem/3dtiled-to-3dtiles/releases) local middleware serves the Mapterhorn elevation data as quantized-mesh on
 `http://127.0.0.1:3400`. The entry is a *Quantized-mesh terrain*, and two *URL template* overlays from the
 same service are draped on it: a sky-view factor shading at 62% opacity over a hypsometric tint. The scene
-origin was put on the Matterhorn with *Search place*.
+origin was put on the Matterhorn with the *Place* source.
 
 ![Blender with the Matterhorn streamed as terrain from a local quantized-mesh service, shaded by two raster overlays; the window of the local service is beside it, its Terrain tab showing the source and its address](/img/terrain_local_service.jpg)
 

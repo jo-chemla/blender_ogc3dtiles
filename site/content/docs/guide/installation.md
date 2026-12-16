@@ -49,11 +49,37 @@ Installed this way, the add-on is updated by installing a newer zip over it.
 
 Blender has one switch for every add-on that uses the internet: *Preferences > System > Network > Allow
 Online Access*. While it is off, the add-on asks no server on the internet: **Start** refuses the entries
-that need one and says which, *Search place* and the library's dataset counts are not asked, and the first
-panel shows *Online access is off: local files only* in red, with an **Allow Online Access** button under
+that need one and says which, the Scene panel's *Place* search and the library's dataset counts are not asked, and the
+Scene panel shows *Online access is off: local files only* in red, with an **Allow Online Access** button under
 it. The button turns that same Blender switch on, as its tooltip says; it is not a setting of the add-on,
 and you turn it off again in the preferences. Tilesets on disk and servers on this computer (`localhost`) work either way. From a terminal,
 `blender --online-mode` and `--offline-mode` set it for one session.
+
+## Tokens and keys
+
+A Cesium ion token, a Google Map Tiles API key and a Bing Maps key go in *Preferences > Add-ons > OGC 3D
+Tiles > Tokens and Keys*, once for every file. They are kept with Blender's preferences, not in the .blend:
+a file you send carries none.
+
+- **Cesium ion Token**: every Cesium ion entry and ion imagery overlay uses it.
+- **Google Map Tiles API Key**: a Google Photorealistic 3D Tiles URL (`tile.googleapis.com`) with no `key=`,
+  an empty one or `key=YOUR_API_KEY` gets it when it is requested. The entry's URL stays as it is, and the
+  key is masked (`key=***`) in the messages the add-on prints and shows and in the `tile_url` kept on tile
+  objects. Google raster overlays use it too.
+- **Bing Maps Key**: Bing Maps raster overlays.
+
+An entry or an overlay can still have its own, saved in the .blend; it wins over the preferences. A tileset's
+is its **Token Override**, in its folded **Overrides** (3D Tiles), an overlay's its folded **Token Override**. A `key=` in a Google URL counts as its override.
+
+Files of older versions kept the ion token in the scene. It is still used while the preferences have none,
+and the entry says *Token: this file's (older version)* with **Copy to Preferences**. Once the preferences hold
+the same token, **Remove from File** takes it out of the .blend. The same two buttons are offered for a Token
+Override and for the key in a Google URL. Nothing is copied or removed until you click; the preferences'
+own box offers the same copy for the open file.
+
+When a service refuses the token or the key, the entry's row in 3D Tiles shows the error icon and its fields
+say which service and what to check, for example *Cesium ion refused the token (401): check it in Preferences
+or the Token Override*; the tileset is tried again every 15 s.
 
 ## Install the cesium-native backend
 

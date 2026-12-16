@@ -37,8 +37,8 @@ dataset made for Blender. The figures are on the [Performance](/dev/performance)
 
 ## Things to know
 
-- **Level of detail**: *Max SSE* in LOD / Streaming. Lower is finer and heavier.
-- **Back faces**: most photogrammetry is single-sided. *Faces*, in Nodes: Material, is on *Force
+- **Level of detail**: *Max SSE (live)*, at the top of LOD / Streaming. Lower is finer and heavier.
+- **Back faces**: most photogrammetry is single-sided. *Faces*, in 3D Tiles > Shading, is on *Force
   double-sided* by default, so cut or open meshes show their inside.
 - **Normals**: most photogrammetry, Google Photorealistic 3D Tiles included, comes without normals,
   and Blender computes them. The skirt that hangs around each tile to hide cracks used to bend them

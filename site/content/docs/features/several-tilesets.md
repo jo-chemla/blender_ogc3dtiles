@@ -11,8 +11,8 @@ same camera: a drone scan inside the city model around it, a point cloud over a 
 | Type | Source |
 |---|---|
 | **3D Tiles** | A `tileset.json` URL, or a local path. |
-| **Cesium ion** | An asset id and your access token. The token is only sent to Cesium ion. |
-| **WGS84 globe** | A bare globe to drape imagery on. Its *Raster overlays* box is ticked for you. |
+| **Cesium ion** | An asset id. The token is the one of [Preferences > Tokens and Keys](/guide/installation#tokens-and-keys), or the entry's own *Token Override*; it is only sent to Cesium ion. |
+| **WGS84 globe** | A bare globe to drape imagery on. Its *Raster Overlays* are ticked for you. |
 | **Quantized-mesh terrain** | The `layer.json` URL of a terrain server. For Cesium World Terrain, use a Cesium ion entry. |
 | **3dtiled aggregate** | Many datasets as one [tileset of tilesets](#a-3dtiled-aggregate-set), built by a 3dtiled server from a set name or a manifest file. |
 
@@ -37,24 +37,27 @@ Ion, globe and terrain entries need the cesium-native backend.
   parent. A file saved with the older layout is put in this order at the next Start, with the ticks and eyes
   of its collections kept. The Globe stays where it is unless
   [Globe Navigation](/features/beta) moves it; move it yourself to move every tileset at once.
-- Under the entry's fields, each of *Raster overlays*, *Clipping*, *Color correction* and *Terrain blending
-  (beta)* is a box with a checkbox. Once ticked, the arrow at the right of its first row folds the box
-  without switching it off.
+- Two panels are built the same way: **3D Tiles** (the tileset list, the selected tileset's fields under
+  it) and **Raster Overlays** (the selected tileset's overlays, the selected overlay's fields under it;
+  *Drape on* followed by the tileset's name switches them all on). What can be switched on is a fold with a
+  checkbox in its header, as in Blender's own panels: *Clipping*, *Markers* and *Terrain Blending (beta)*
+  in 3D Tiles, *Color Correction* in Raster Overlays. A click on the header's name folds it without
+  switching it off.
 - The *Type* menu shows each type's icon: a globe for the WGS84 globe, a slope for terrain, an
   array for 3D Tiles, nodes for a 3dtiled aggregate, a link for Cesium ion, a picture for an Image Plane.
-- On a globe, a terrain or an Image Plane the *Raster overlays* box comes before *Clipping*. Ticking *Raster
-  overlays* on an entry with no overlay adds an empty one, ready for its URL; the overlay library fills it.
+- Ticking *Raster Overlays* on an entry with no overlay adds an empty one, ready for its URL; the overlay
+  library fills it.
 - With an empty list the panel says *Add a tileset first:* with the + and bookmark icons.
 - **Match Height to Terrain** and **Color correction** are on
   [Heights and colors between tilesets](/features/height-references).
 
 ### Copy the whole list to another scene
 
-Two buttons beside the list, under the bookmark:
+Two commands at the bottom of Blender's **Edit** menu, also found by name with F3:
 
-- **Copy Setup** puts the whole list on the clipboard as JSON text: every tileset with its raster overlays,
+- **Copy 3D Tiles Setup** puts the whole list on the clipboard as JSON text: every tileset with its raster overlays,
   clips, color correction and blend settings, the scene origin, and where the 3D viewport looks from.
-- **Paste Setup** adds the tilesets of such a text to the list, in this scene or on another machine. The
+- **Paste 3D Tiles Setup** adds the tilesets of such a text to the list, in this scene or on another machine. The
   origin, the shared settings and the view come along when the list is empty. A clip object the scene does not have is
   made again from the copied mesh (up to 100 vertices; a larger one is passed by name only).
 
@@ -77,7 +80,7 @@ Each dataset also gets:
   tiles. Its eye in the Outliner hides one dataset among overlapping ones (several surveys of one monument).
   A hidden dataset stops streaming: its tiles go and nothing more of it loads until it is shown again. Closing
   the eye of the dataset's Empty does the same.
-- **A white dot** in the 3D viewport, of the **Dot radius (px)** set in *Markers - datasets locations* (5
+- **A white dot** in the 3D viewport, of the **Dot radius (px)** set in *Markers* (5
   pixels by default, 0 for none), the same at any distance and any Globe scale: a site of a few metres shows
   from space. A dot is faint where a tile is in front of it, and gone behind the globe. Only a visible
   dataset has one: hide the dataset, or its tileset, and its dot goes. **Click a dot** to select the
@@ -92,9 +95,9 @@ Each dataset also gets:
   nested aggregate (`nest=geodetic`), a dataset gets its dot and outline once the group tile that lists it has
   loaded. Not in renders.
 
-The box **Markers - datasets locations** of the main panel, shown for a tileset of tilesets under *Color correction*, works like the boxes
-around it: its checkbox turns the Empties and the dots on, and the arrow beside it folds the box. Its
-settings are the tileset's own, like those of *Clipping* and *Raster overlays*: two tilesets of tilesets
+The fold **Markers** of 3D Tiles, shown for a tileset of tilesets under *Clipping*, works like the folds
+around it: its checkbox turns the Empties and the dots on, and a click on its name folds it. Its
+settings are the tileset's own, like those of *Clipping* and *Raster Overlays*: two tilesets of tilesets
 can have dots of different sizes, or one of them none. **Footprints**, ticked by default, turns the outlines
 on and off; it shows how many of the datasets have one, and is greyed out when none has. On a tileset that is
 not streaming yet, a line says so. An outline is drawn at a dataset's Empty, and a dataset only has one
@@ -132,7 +135,7 @@ the tile that points to them (any value). The add-on never takes such a tile for
 **Also the datasets not loaded yet (beta)**, the second checkbox, ticked by default, makes those Empties at Start for every
 dataset the aggregate's `tileset.json` lists, before any tile of it is loaded: a sphere at its centre. The
 sphere has the dataset's size, up to a kilometre: Blender draws an Empty no larger, which is what the dots are
-for. With markers on, a dataset keeps its sphere once its tiles are in. *Scene Origin > Dataset* then lists them all, so the origin can go to a dataset on the other side
+for. With markers on, a dataset keeps its sphere once its tiles are in. *Scene > Origin > Dataset* then lists them all, so the origin can go to a dataset on the other side
 of the world, and its tiles load there. A marker becomes the dataset's ordinary Empty with its first tile.
 Unticking removes the markers no tile took over. It reads the root `tileset.json` only: datasets listed in
 a sub-tileset of a very large aggregate get no marker yet. The grouping tiles get none.
@@ -157,7 +160,7 @@ a sub-tileset of a very large aggregate get no marker yet. The grouping tiles ge
   of its original size.
 - The names of the Empties also serve the scene origin: its *Dataset* mode puts the origin at the
   dataset picked by name. See [Scene origin](/features/scene-origin#dataset).
-- The checkbox of the *Markers - datasets locations* box of the main panel turns this off for the tiles
+- The checkbox of the *Markers* fold of 3D Tiles turns this off for the tiles
   loaded from then on.
 - A tileset that pages its own hierarchy through external files, as Google Photorealistic 3D Tiles
   does, has no datasets and gets no extra Empty.
@@ -255,8 +258,8 @@ the file's path. A library entry of this type holds the path too.
 
 ## Level of detail
 
-**Max SSE** (LOD / Streaming panel) applies to every tileset, live. Lower is finer and heavier. Tick
-the checkbox next to **Tileset Max SSE** on an entry to give that tileset its own value.
+**Max SSE (live)** (at the top of LOD / Streaming) applies to every tileset, live. Lower is finer and heavier. Tick
+**Tileset Max SSE** in an entry's folded **Overrides** to give that tileset its own value.
 
 The value is the error a tile declares, in screen pixels, so what a number looks like depends on the
 data and on the tool that tiled it:

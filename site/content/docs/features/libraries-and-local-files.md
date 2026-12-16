@@ -64,8 +64,9 @@ and the open-data and photomesh [3dtiled aggregate sets](/features/several-tiles
 One public tileset of each kind the add-on streams, under *Demo samples* in the picker. None needs a key or
 a token, and each is published under a licence that allows reuse with attribution: the credit to give is in
 the entry's notes, with a link to the licence. The one exception is Google's, last in the list: its URL ends
-in `key=YOUR_API_KEY`, to replace with your own Map Tiles API key. Until you do, Start stops with *Replace
-YOUR_API_KEY in the URL with your Map Tiles API key* and sends no request.
+in `key=YOUR_API_KEY`: put your own Map Tiles API key in *Preferences > Tokens and Keys* (it is added when
+the tiles are requested, the URL keeps `YOUR_API_KEY`), or replace `YOUR_API_KEY` in the URL. Until one of
+them holds a key, Start stops with *No Google key: Preferences > Tokens and Keys* and sends no request.
 
 | Name | Type | Publisher | Licence |
 | --- | --- | --- | --- |
@@ -103,13 +104,13 @@ only the Tokyo viewer, so the entry reads it through 3dtiled's `/proxy`. The Ces
 tagged CesiumJS release on GitHub, so they do not change.
 
 Brandenburg and Spain show nothing from far away, since their root tiles are empty parents: set the scene
-origin on a town first (Search, or a Custom origin), for example Blankenfelde-Mahlow (52.3334, 13.4271) or
+origin on a town first (*Place* or *Coordinates* as the Scene panel's origin), for example Blankenfelde-Mahlow (52.3334, 13.4271) or
 Almería (36.8388, -2.4611). The city photomeshes are best seen from a landmark too: Place Bellecour in Lyon
 (45.7578, 4.8320), Place Guillaume II in Luxembourg City (49.6116, 6.1319), the Grand-Place in Lille (50.6372,
 3.0633). An entry cannot carry a starting view; its notes give the town.
 
 An entry's notes (what it holds, its licence and credit, where to set the origin) show as the tooltip of its
-row in the picker and, once it is added, behind the info button (**i**) beside **Type** in its **Properties**: the
+row in the picker and, once it is added, behind the info button (**i**) beside **Type** in **3D Tiles**: the
 tooltip shows them, a click opens them in a popup. They are saved with the scene.
 
 The thirteen that need no key load in Blender 5.3; a view of one completes in 0.3 s to 13 s.
